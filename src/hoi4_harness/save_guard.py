@@ -57,12 +57,16 @@ first; any save asked for meanwhile, for an order, starts that gap again. Every 
 it, so one that stops is not missed. The saves the orders ask for cannot wait, so the ones that
 can keep to what is left of the budget (``WINDOWS``): while 7 were asked for in the last five
 minutes or 42 in the last thirty, a save that can wait is asked for ``SLOW_S`` seconds after
-the last one and no sooner. And a read of production, requests, intelligence or diplomacy
+the last one and no sooner (90 s since #1588), and the steady save says in the log when that
+holds it back. And a read of production, requests, intelligence or diplomacy
 (:func:`recent`) takes the newest save when it was asked for after this process's last post
 that could change what the read shows and is no more than ``HOI4_SAVE_RECENT_DAYS`` game days
 old: the age is counted in the game's own time, which is what makes a picture old, and the game
-can run fast or stand still. Since #1582 the save a wing or fleet order is placed by is held to
-such a limit as well (:func:`after`, ``HOI4_SAVE_ORDER_DAYS``), beside its limit in seconds.
+can run fast or stand still. An order through the mod counts for the reads its delivery can
+change and for no other (``APART``, #1588). Since #1582 the save a wing or fleet order is
+placed by is held to such a limit as well (:func:`after`): ``HOI4_SAVE_ORDER_DAYS`` for an
+order that names a fleet read from the save, ``HOI4_SAVE_PLAIN_DAYS`` for every other (#1588),
+beside its limit in seconds.
 
 Every save asked for, and every request served by a save another one asked for, is said to the
 session's log with its purpose (``why``, which names the country), so a run's saves can be
@@ -118,6 +122,10 @@ class Saved:
     #: no save was asked for because this request can wait and its own wait ended first
     #: (``why`` says for what): not a failure, the next try may be served
     waiting: bool = False
+    #: #1588, with ``waiting``: the budget alone held the request back (the gap since the last
+    #: save was over): which of ``WINDOWS`` is full, and the wall time the gap ended
+    full: str = ""
+    due: float = 0.0
 
 
 def configure(autosave: Path | None, *, person: bool, log: Callable[[str], None] | None = None,
@@ -512,8 +520,10 @@ EVERY_ENV, EVERY_S = "HOI4_SAVE_EVERY_S", 41.0
 #: save that can wait is asked for ``SLOW_S`` after the last one, not the gap: the saves the
 #: orders ask for at once are not held, so the steady one gives way to them, and it still
 #: comes often enough that no country's sections are left without a save for minutes.
+#: (``SLOW_S`` was 120 s until #1588: the longest stretch without a save in the replay of the
+#: war run U1573A, 6.6 game days. 90 s costs no save in the replay of either war run.)
 WINDOWS = ((300.0, 7), (1800.0, 42))
-SLOW_S = 120.0
+SLOW_S = 90.0
 #: #1572: a read of production, requests, intelligence or diplomacy takes a save asked for at
 #: most this many game days ago, and at most ``RECENT_S`` seconds ago whatever the game's speed
 #: (a hold can stop the game for longer). At the pace control's 200 game days an hour 2.5 days
@@ -525,7 +535,13 @@ RECENT_BLIND_S = 15.0
 #: by the game's own hour, beside the seconds it was always held to (:func:`after`). The steady
 #: save comes every 45 s or so, which is 2.5 game days at the pace control's 200 an hour; at the
 #: war run's 636 the seconds alone let a save of 12 game days place an order.
+#: #1588: this limit is for the orders whose command names a fleet read from the save (an area,
+#: a home base). Every other order posts the ids and the values the LLM gave and nothing of the
+#: save, which only says whether its units are there: ``PLAIN_DAYS``. At the 273 game days an
+#: hour of the war run U1573B 2.5 days are 33 s, less than the gap between two steady saves, so
+#: there a steady save alone placed no order at all.
 ORDER_DAYS_ENV, ORDER_DAYS = "HOI4_SAVE_ORDER_DAYS", 2.5
+PLAIN_DAYS_ENV, PLAIN_DAYS = "HOI4_SAVE_PLAIN_DAYS", 5.0
 #: ``0`` (off, no, false) here and no steady save is asked for (:func:`steady`).
 BEAT_ENV = "HOI4_SAVE_BEAT"
 #: Which posts can change what a read shows (#1572), by the kind of the route that posts. A post
@@ -533,6 +549,26 @@ BEAT_ENV = "HOI4_SAVE_BEAT"
 #: changes nothing a read of the production lines shows. Every other post counts for every read.
 GROUPS = {"airnavy": "air", "production": "production", "requests": "diplomacy",
           "diplomacy": "diplomacy", "intelligence": "intelligence"}
+#: #1588: the orders through the mod (baked.deliver_mod) whose delivery cannot change what
+#: some reads show, by the order's name: the groups of ``GROUPS`` whose reads go on taking the
+#: save they would have taken. An order to units that are there (what a front does, an air
+#: mission, a naval priority, a posture) tells the game's AI where they fight: nothing a read
+#: of the production lines, of diplomacy, of a request or of the agency shows. ``steer_army``
+#: says which divisions the AI builds and what supply it wants, and its production follows
+#: that, so a read of the lines still counts it. An answer to events sets the weights of an
+#: event's options, which the game takes when an event fires, whenever that is: nothing of
+#: production or of the agency changes at the delivery. (The war run U1573B delivered 801
+#: answers to events and 337 orders to units in 30 minutes, and each made the next read of the
+#: lines or of the agency ask for a save of its own.) A name that is not here counts for every
+#: read, as every order through the mod did before.
+_TO_UNITS = ("set_front_order", "set_region_order", "air_mission", "naval_mission_priority",
+             "naval_invasion_priority", "invasion_sea_control", "navy_reflex", "steer_navy",
+             "set_ai_posture")
+APART: dict[str, tuple[str, ...]] = {
+    **dict.fromkeys(_TO_UNITS, ("production", "diplomacy", "intelligence")),
+    "steer_army": ("diplomacy", "intelligence"),
+    "answer_events": ("production", "intelligence"),
+}
 #: The kinds of route whose reads take a save that is a few game days old (:func:`recent`).
 SHARING = ("production", "requests", "diplomacy", "intelligence")
 #: The read before an order takes a save asked for at most this long ago (:func:`since_post`).
@@ -582,6 +618,9 @@ class _Process:
         self.posted: Need | None = None
         #: the last post of each group of GROUPS ('' for a post of no group), #1572
         self.by: dict[str, Need] = {}
+        #: #1588: the last order through the mod that leaves these groups' reads as they are
+        #: (a value of ``APART``)
+        self.apart: dict[tuple[str, ...], Need] = {}
         self.still = None
 
 
@@ -614,16 +653,23 @@ def now() -> Need:
     return _tick()
 
 
-def posted() -> None:
+def posted(name: str | None = None) -> None:
     """This process has just posted something that can change the game (a command through the
     DLL, an order through the mod): :func:`since_post` takes no save asked for before it, and
-    :func:`recent` none when the post is of the read's own group or of no group."""
+    :func:`recent` none when the post is of the read's own group or of no group. ``name``
+    (#1588): the order that went through the mod; one of ``APART`` counts for no read of the
+    groups it leaves as they are. A post inside :func:`posting` is its route's, whatever the
+    name."""
     me = _ME
     group = getattr(_KIND, "group", "")
+    left = APART.get(str(name or ""), ()) if not group else ()
     with me.lock:
         me.ticks += 1
         me.posted = Need(me.ticks, _WALL(), _MONO())
-        me.by[group] = me.posted
+        if left:
+            me.apart[left] = me.posted
+        else:
+            me.by[group] = me.posted
 
 
 @contextlib.contextmanager
@@ -661,7 +707,8 @@ def game_hour() -> float | None:
 def recent(kind: str, after: Need | None = None) -> Need:
     """What a read of production, requests, intelligence or diplomacy passes (#1572): after
     this process's last post that could change what a read of ``kind`` shows (one of its own
-    group, or of no group; every post, for a kind that is in no group), asked for at most
+    group, or of no group, but for an order through the mod that leaves this group's reads as
+    they are, ``APART``; every post, for a kind that is in no group), asked for at most
     ``HOI4_SAVE_RECENT_DAYS`` game days and ``HOI4_SAVE_RECENT_S`` seconds ago. The game's
     hour not known: at most ``RECENT_BLIND_S`` seconds ago. ``after``: a moment of this
     process the save must also have been asked for after (a request heard of since)."""
@@ -669,6 +716,8 @@ def recent(kind: str, after: Need | None = None) -> Need:
     with me.lock:
         lasts = [need for of, need in me.by.items() if of in ("", group)] if group else (
             [me.posted] if me.posted is not None else [])
+        if group:
+            lasts += [need for left, need in me.apart.items() if group not in left]
     if after is not None:
         lasts.append(after)
     last = max(lasts, key=lambda need: need.tick, default=None)
@@ -698,9 +747,15 @@ def since_post(fresh_s: float = FRESH_S) -> Need:
 
 
 def order_days() -> float:
-    """The age in game days up to which a save places a wing or fleet order
-    (``HOI4_SAVE_ORDER_DAYS``, #1582)."""
+    """The age in game days up to which a save places a wing or fleet order that names a
+    fleet read from it (``HOI4_SAVE_ORDER_DAYS``, #1582)."""
     return _number(ORDER_DAYS_ENV, ORDER_DAYS)
+
+
+def plain_days() -> float:
+    """The age in game days up to which a save places a wing or fleet order that posts
+    nothing read from it (``HOI4_SAVE_PLAIN_DAYS``, #1588)."""
+    return _number(PLAIN_DAYS_ENV, PLAIN_DAYS)
 
 
 def after(moment: Need | None, fresh_s: float, days: float | None = None) -> Need:
@@ -937,11 +992,14 @@ def _unattended(post: Callable[[], object], autosave: Path, *, wait: bool, wait_
             held = "a hold has the game paused for a decision" if _paused() else ""
             if held or left > 0:
                 if not wait or clock() >= end:
+                    # #1588: the gap is over and the budget alone holds it (the steady save
+                    # says so in the log)
+                    by_budget = not held and due < slow and _WALL() >= due
                     return Saved(None, None, "no save was asked for yet: " + (
                         held or (f"the last one was written less than {gap:.0f} s ago" if due >= slow
                                  else f"{full}, so one that can wait comes {max(gap, SLOW_S):.0f} s "
                                       "after the last")),
-                        waiting=True)
+                        waiting=True, full=full if by_budget else "", due=due if by_budget else 0.0)
                 sleep(min(0.5, max(0.05, left)) if not held else 0.5)
                 continue
         lock = _take(autosave.parent, min(1.0, max(0.0, end - clock())) if wait else NO_WAIT_LOCK_S,
@@ -990,6 +1048,9 @@ def _unattended(post: Callable[[], object], autosave: Path, *, wait: bool, wait_
 #: Seconds between two looks of the steady save at whether one is due, and the pause after a
 #: post the game did not take (a menu, a loading screen) or could not be sent.
 STEADY_LOOK_S, STEADY_BACK_OFF_S = 1.0, 10.0
+#: #1588: while its budget holds the steady save back, how often the log says how many times
+#: it did (seconds).
+STEADY_SAY_S = 300.0
 
 
 def steady_on() -> bool:
@@ -998,6 +1059,60 @@ def steady_on() -> bool:
     spaced (``HOI4_SAVE_EVERY_S`` is not 0), and ``HOI4_SAVE_BEAT`` does not say off."""
     return (not _CONFIG["person"] and _CONFIG["autosave"] is not None and every() > 0
             and (os.environ.get(BEAT_ENV) or "").strip().lower() not in ("0", "off", "no", "false"))
+
+
+def _off_why() -> str:
+    """Why no steady save is asked for while :func:`steady_on` says it is off."""
+    if _CONFIG["person"]:
+        return "a person plays a country"
+    if _CONFIG["autosave"] is None:
+        return "the session has no saves folder"
+    if every() <= 0:
+        return f"{EVERY_ENV} is 0"
+    return f"{BEAT_ENV} says off"
+
+
+def not_steady(why: str = "") -> None:
+    """#1588: say in the log, once, that this responder asks for no steady save, and why
+    (``why`` when the caller knows: a session with no command DLL to ask through)."""
+    _say(f"steady save: not asked for by this responder: {why or _off_why()}")
+
+
+class Held:
+    """#1588: what the steady save says of its budget, for one responder's looks. The war run
+    U1573B's budget was full from start to end: the steady save came twice in 30 minutes, and
+    the log had no line to say why. Said once when the budget first holds a save back that
+    the gap had made due; then every ``STEADY_SAY_S`` seconds how many times it did since;
+    and once more when such a stretch has passed without any."""
+
+    def __init__(self, say: Callable[[str], None] | None = None,
+                 clock: Callable[[], float] | None = None):
+        self.say, self.clock = say or _say, clock or (lambda: _MONO())
+        self.held = False                       # the log was told that the budget holds it back
+        self.since = self.clock()               # the stretch being counted began
+        self.times = 0                          # saves the gap made due and the budget held, in it
+        self.due = None                         # the last such save's due time: each counts once
+
+    def look(self, saved: Saved | None) -> None:
+        now = self.clock()
+        if saved is not None and saved.waiting and saved.full and saved.due != self.due:
+            self.due = saved.due
+            self.times += 1
+            if not self.held:
+                self.held, self.since, self.times = True, now, 1
+                self.say(f"steady save: held back by its budget: {saved.full}, so it comes when "
+                         f"a place is free again, {max(every(), SLOW_S):.0f} s after the last "
+                         f"save at the latest, and not {every():.0f} s after it")
+                return
+        if self.held and now - self.since >= STEADY_SAY_S:
+            if self.times:
+                self.say(f"steady save: held back by its budget {self.times} time(s) in the last "
+                         f"{now - self.since:.0f} s")
+            else:
+                self.held = False
+                self.say(f"steady save: no longer held back by its budget (not once in the last "
+                         f"{now - self.since:.0f} s)")
+            self.since, self.times = now, 0
 
 
 def steady_once(post: Callable[[], object], why: str, **kw) -> Saved | None:
@@ -1018,22 +1133,34 @@ def steady(post: Callable[[], object], stop: threading.Event, why: str) -> None:
     saves' lock, and the others see it in the record and ask for none, so when the one that
     asked last has stopped, another asks at its next look, within a second of the gap's end.
     A save asked for by anything else (an order's read) starts the gap again."""
+    said, on = Held(), steady_on()
+    if on:
+        _say(f"steady save: on for this responder ({why}): {every():.0f} s after the last "
+             f"save, whoever asked for that one, and {max(every(), SLOW_S):.0f} s after it at "
+             "the latest while " + " or ".join(
+                 f"{most} were asked for in the last {seconds:.0f} s" for seconds, most in WINDOWS))
+    else:
+        not_steady()
     while not stop.is_set():
         pause = STEADY_LOOK_S
         try:
             saved = steady_once(post, why)
             if saved is not None and saved.ack is not None and not _ok(saved.ack):
                 pause = STEADY_BACK_OFF_S
+            said.look(saved)
         except Exception as exc:  # noqa: BLE001 - not sent, or the record could not be read: later
             LOG.debug("save guard: the steady save was not asked for (%s)", exc)
             pause = STEADY_BACK_OFF_S
         stop.wait(pause)
+    if on:
+        _say("steady save: off for this responder, which is closing (the other responders' go on)")
 
 
 def start_steady(post: Callable[[], object], why: str) -> threading.Event | None:
     """Run :func:`steady` on a thread of its own and give back the event that stops it. None,
     and no thread, when a person plays."""
     if _CONFIG["person"]:
+        not_steady()
         return None
     stop = threading.Event()
     threading.Thread(target=steady, args=(post, stop, why), name="save-steady", daemon=True).start()

@@ -20,8 +20,8 @@ What these tests hold the save guard and the routes to, by the issue's clauses:
     asked last has stopped or died another asks within one interval; with a person playing no
     such save is ever asked for and a read still asks for its own;
 (c) while 7 harness saves were asked for in the last 5 minutes or 42 in the last 30, a save
-    that can wait is asked for 120 s after the last one, not the gap; a save that cannot wait
-    is never held.
+    that can wait is asked for 90 s after the last one (120 s before #1588), not the gap; a
+    save that cannot wait is never held.
 
 The game is the made-up one of tests/test_1455_save_sharing.py with the autosave's stamps on
 the test's own clock (tests/test_1557_save_gap.py): a save is the picture of the moment it was
@@ -605,12 +605,14 @@ def test_1572_the_responders_thread_asks_through_the_command_dll_and_ends_with_t
     cli._steady_save(responder, link, "GER", None)
     try:
         assert isinstance(responder.steady_save, threading.Event)
-        assert _wait(lambda: len(link.posts) == 1 and len(lines) == 1)
+        assert _wait(lambda: len(link.posts) == 1 and len(lines) == 2)
         assert link.posts == [("CAutosave", 10.0)]
         # (not a post that changes the game: it makes no read ask for a save again)
         assert not cmdchannel.changes(cmdchannel.recipe_for("CAutosave", flag=1))
-        assert lines == ["save asked for: the steady save for every country's sections (asked for by "
-                         "GER) (it could wait, and did for 0 s; the first in this folder)"]
+        # (#1588: the thread says first that the steady save is on, tests/test_1588_*.py)
+        assert lines[0].startswith("steady save: on for this responder")
+        assert lines[1:] == ["save asked for: the steady save for every country's sections (asked for "
+                             "by GER) (it could wait, and did for 0 s; the first in this folder)"]
         time.sleep(0.5)                         # ten looks on: the gap is 41 s, and none is asked for
         assert len(link.posts) == 1
         assert any(thread.name == "save-steady" for thread in threading.enumerate())
@@ -649,7 +651,7 @@ def test_1572_a_channel_that_is_not_ready_costs_the_steady_save_nothing_but_a_pa
 # --- (c) the budget ------------------------------------------------------------------------------
 
 def test_1572_the_budget_says_from_when_one_more_save_fits(made):
-    assert G.WINDOWS == ((300.0, 7), (1800.0, 42)) and G.SLOW_S == 120.0
+    assert G.WINDOWS == ((300.0, 7), (1800.0, 42)) and G.SLOW_S == 90.0
     now = made.t
     assert G._room(None) == (float("-inf"), "") and G._room({"lately": []}) == (float("-inf"), "")
     assert G._room({"lately": [now - 10.0 * n for n in range(6)]}) == (float("-inf"), "")
@@ -682,7 +684,7 @@ def _burst(game, count: int = 8, every: float = 8.0) -> None:
         game.sleep(every - (game.t - start))
 
 
-def test_1572_with_the_budget_used_up_the_steady_save_comes_120_s_after_the_last(made):
+def test_1572_with_the_budget_used_up_the_steady_save_comes_90_s_after_the_last(made):
     seats = {tag: G._Process() for tag in SEATS}
     _burst(made)
     assert len(made.asked) == 8
@@ -691,13 +693,16 @@ def test_1572_with_the_budget_used_up_the_steady_save_comes_120_s_after_the_last
         waiting = G.steady_once(made.post, WHY.format("GER"), clock=made.mono, sleep=made.sleep)
     assert waiting.waiting and waiting.why == (
         "no save was asked for yet: 7 were asked for in the last 300 s, so one that can wait comes "
-        "120 s after the last")
+        "90 s after the last")
     who = looks(made, seats, 600.0)
     gaps = [who[0][1] - last] + after_the_writing(made, who)
-    # two at the slow pace, while seven of the last five minutes' saves were the orders'
+    # two at the slow pace (#1588: 90 s), while seven of the last five minutes' saves were the
+    # orders'
     assert all(G.SLOW_S <= gap < G.SLOW_S + 2.0 for gap in gaps[:2]), gaps
-    # then a place is free again, and the gap is the gap
-    assert len(gaps) >= 6 and all(G.EVERY_S <= gap < G.EVERY_S + 2.0 for gap in gaps[2:]), gaps
+    # the third as soon as a place is free again, which is before the slow pace is over
+    assert G.EVERY_S + 2.0 < gaps[2] < G.SLOW_S, gaps
+    # and from then on the gap is the gap
+    assert len(gaps) >= 6 and all(G.EVERY_S <= gap < G.EVERY_S + 2.0 for gap in gaps[3:]), gaps
 
 
 def test_1572_a_place_that_comes_free_before_the_slow_pace_is_taken_then(made):
@@ -705,7 +710,7 @@ def test_1572_a_place_that_comes_free_before_the_slow_pace_is_taken_then(made):
     _burst(made, count=7, every=36.0)           # seven in 3.6 minutes: the five minutes are full
     first, last = made.asked[0], made.asked[-1] + made.write_s
     who = looks(made, seats, 200.0)
-    # not 41 s after the last (the budget), not 120 s either: when the first of the seven is
+    # not 41 s after the last (the budget), not 90 s either: when the first of the seven is
     # five minutes old, which is sooner
     assert first + 300.0 <= who[0][1] < first + 302.0
     assert G.EVERY_S + 2.0 < who[0][1] - last < G.SLOW_S

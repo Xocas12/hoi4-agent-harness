@@ -1875,7 +1875,10 @@ class AirNavyRoute(_Filter, _Route):
     (airnavy_cmd.plan_wing, plan_fleet), and the engine's own check, with its class tests on,
     decides the rest. An order refused by what an older save shows is placed once more, by a
     save asked for at once; one the game's own check refused is, when its command carries a
-    value read from the save (#1582). After a post the route sends the
+    value read from the save (#1582). A rebase the route posted is put over a save asked for
+    before it, but for the two orders that read whether a transfer is under way, and a save
+    places an order that posts nothing read from it for five game days (#1588). After a post
+    the route sends the
     agreeing steering order through the mod and claims the unit in its standing book; the
     standing pass reads the order back from the next save (:meth:`keep`). ``domains``: the
     domains at command (``air``, ``navy``); ``unproven``: those whose static layouts may be
@@ -1919,7 +1922,8 @@ class AirNavyRoute(_Filter, _Route):
         self._readbacks: list[dict] = []
         #: #1582: for each unit this route posted an order on that no claim carries, the moment
         #: after the last such post (airnavy_cmd.touches; under book.lock). A save asked for
-        #: before it does not place an order that names the unit
+        #: before it does not place an order that names the unit. (#1588: a unit is a wing, a
+        #: task force, a fleet, or a wing's transfer, which a rebase changes.)
         self._marks: dict[tuple[str, int], object] = {}
 
     _stamp = EventRoute._stamp
@@ -1991,27 +1995,66 @@ class AirNavyRoute(_Filter, _Route):
         return max(marks, key=lambda m: m.tick, default=None)
 
     def _names(self, domain: str, args: dict) -> set[tuple[str, int]]:
-        """The units an order names: its wings or task forces, and for an area or a home base
+        """The units an order names: its wings or task forces, for an area or a home base
         order the fleet each task force is in by the last save this route read (those orders
-        are the whole fleet's). Never refuses: what is no id names nothing."""
+        are the whole fleet's), and for a region or a cancelled rebase the wings' transfers
+        (#1588: the two orders that read whether one is under way, airnavy_cmd.READS_TRANSFER).
+        Never refuses: what is no id names nothing."""
         from . import airnavy_cmd as anc
 
         ids = anc.named(args, domain)
+        action = str(args.get("action") or "").lower()
         units = {("wing" if domain == "air" else "task_force", i) for i in ids}
-        if domain == "navy" and str(args.get("action") or "").lower() in anc.FLEET_WIDE:
+        if domain == "air" and action in anc.READS_TRANSFER:
+            units |= {("transfer", i) for i in ids}
+        if domain == "navy" and action in anc.FLEET_WIDE:
             fleets = getattr(self, "_fleet_of", None) or {}
             units |= {("fleet", fleets[i]) for i in ids if fleets.get(i)}
         return units
 
-    def _need(self, units):
+    def _need(self, units, days: float | None = None):
         """What the save an order on ``units`` is placed by has to pass (#1582): asked for
         after this route's last post that changed one of them with no claim to carry it, no
         longer ago than one gap and FRESH_S (#1557: the oldest a save gets while the saves that
-        can wait keep coming), and no more game days ago than ``HOI4_SAVE_ORDER_DAYS``."""
+        can wait keep coming), and no more game days ago than ``days`` (#1588: :meth:`_days`;
+        ``HOI4_SAVE_ORDER_DAYS`` when none is given)."""
         from . import save_guard
 
         return save_guard.after(self._last_mark(units), save_guard.every() + save_guard.FRESH_S,
-                                save_guard.order_days())
+                                save_guard.order_days() if days is None else days)
+
+    @staticmethod
+    def _days(domain: str, action: str) -> float:
+        """#1588: the age in game days up to which a save places this order. An area or a home
+        base names a fleet read from the save (airnavy_cmd.from_save):
+        ``HOI4_SAVE_ORDER_DAYS``. Every other order posts the ids and the values the LLM gave,
+        and the save only says whether its units are there and what the screen would refuse:
+        ``HOI4_SAVE_PLAIN_DAYS``. (At the 273 game days an hour of the war run U1573B 2.5 game
+        days are 33 s, less than the gap between two steady saves: the steady save alone
+        placed no order there.)"""
+        from . import airnavy_cmd as anc
+        from . import save_guard
+
+        if domain == "navy" and action in anc.FLEET_WIDE:
+            return save_guard.order_days()
+        return save_guard.plain_days()
+
+    @staticmethod
+    def _hour_posted(world) -> int | None:
+        """#1588: the hour a claim's clocks start at (airnavy_cmd.Claim.since, posted_hour):
+        the game's hour now, when the session knows it, and else the hour of the save the order
+        was placed by. That save can be five game days old, and an order no save has shown in
+        force is given up NOT_SEEN_HOURS after this hour. Never before the save's hour, and no
+        more after it than the oldest save that places an order is old and a day: an hour read
+        from a log that is not this game's does not keep a claim from ever ending."""
+        from . import air_navy as an
+        from . import save_guard
+
+        posted, start = save_guard.game_hour(), an.date_hours("1936.1.1")
+        if posted is None or world.hour is None or start is None:
+            return world.hour
+        most = 24.0 * (max(save_guard.plain_days(), save_guard.order_days()) + 1.0)
+        return int(min(max(float(world.hour), posted + start), world.hour + most))
 
     def _after_posts(self, taken, plan) -> bool:
         """Whether the save just read was asked for after the last post of every standing order
@@ -2187,14 +2230,17 @@ class AirNavyRoute(_Filter, _Route):
             # #1557: an order never waits for a save that is due later. The newest one places
             # it when it is new enough (_need; #1582: asked for after this route's last post
             # on a unit the order names, not after its last post on any unit, and no more game
-            # days ago than the limit); else one is asked for at once. A
+            # days ago than the limit; #1588: the limit is by what the order posts, _days);
+            # else one is asked for at once. A
             # deploy and a split always ask: the wing they make is told from the others by
             # what the save before the order shows (the book's list of the wings there were,
             # and the highest wing number, by which the new wing is held at once, #1519), and
             # a wing made since an older save would be taken for it.
-            makes_a_wing = domain == "air" and str(args.get("action") or "") in ("deploy", "split")
+            action = str(args.get("action") or "").lower()      # as the planners read it
+            makes_a_wing = domain == "air" and action in ("deploy", "split")
             units = self._names(domain, args)
-            need = save_guard.now() if makes_a_wing else self._need(units)
+            days = self._days(domain, action)
+            need = save_guard.now() if makes_a_wing else self._need(units, days)
             fleets_seen = 0
             partly = ""
             while True:
@@ -2218,11 +2264,13 @@ class AirNavyRoute(_Filter, _Route):
                     units |= more
                     late = self._last_mark(more)
                     if late is not None and not self._serves(taken, late):
-                        need = self._need(units)
+                        need = self._need(units, days)
                         continue
                 # what this route posted since that save was asked for is put over it: the
-                # orders of one answer are placed by one save
-                seen = anc.as_ordered(world, self.book)
+                # orders of one answer are placed by one save (#1588: a rebase and a task
+                # force's mission too, where the save was asked for before them)
+                seen = anc.as_ordered(world, self.book,
+                                      lambda mark, taken=taken: self._serves(taken, mark))
                 try:
                     plan = (anc.plan_wing(args, seen, self.index, text, self.tag) if domain == "air"
                             else anc.plan_fleet(args, seen, self.index))
@@ -2294,8 +2342,9 @@ class AirNavyRoute(_Filter, _Route):
             return Delivered("live", False, text=f"{name} not posted: {type(exc).__name__}: {exc}")
         if ack is None or isinstance(ack, cmdchannel.Pending):
             # #1582: it may be in force all the same, and nothing is claimed for it: the next
-            # order on its units is placed by a save asked for after this
-            self._touched(anc.touches(plan))
+            # order on its units is placed by a save asked for after this (#1588: whatever
+            # the command, since no claim and no move carries what it changed)
+            self._touched(anc.touches(plan, answered=False))
             return Delivered("live", False, pending=True,
                              text=f"{name} {plan.what}: sent by command, not answered yet")
         if ack.refused:
@@ -2322,8 +2371,11 @@ class AirNavyRoute(_Filter, _Route):
         followed = "air" in self.filtered or not (plan.check and plan.check[0] == "deploy")
         cleared = ""
         if followed:
-            # the claim and its moment: a save asked for before now does not show the order
-            cleared = self.book.claim(plan, world.hour, world, mark=save_guard.now()) or ""
+            # the claim and its moment: a save asked for before now does not show the order.
+            # #1588: its clocks start at the game's hour of the post, and it is claimed by the
+            # save as ordered, so a mission given after a rebase waits for the wing's arrival
+            cleared = self.book.claim(plan, self._hour_posted(world), seen,
+                                      mark=save_guard.now()) or ""
             self._hold_next(plan, world)
         # #1557, #1582: the next order on these units reads what this one changed, and no claim
         # carries it (nor a mission the region order reset and that could not be set again)
@@ -2348,7 +2400,15 @@ class AirNavyRoute(_Filter, _Route):
         """What the game's refusal of a move can mean. Its check (the task force's own move
         test, a route search from where it is) gives one message for every cause, so the LLM is
         told the causes, not one guessed: #1460 P11 was a foreign port, P10R3 a province some
-        8,000 km from the fleet's home base, which is not proven to be the cause."""
+        8,000 km from the fleet's home base, which is not proven to be the cause. #1588: and of
+        a region. A region order is placed by a save that can be five game days old and is not
+        placed a second time (#1582), so a transfer begun since is said as a cause here; in
+        the war run U1573B the game also refused regions days after a wing's move, for a cause
+        the records do not show."""
+        if plan.command == "CStratAirEnableMissionCommand":
+            return ("; the game gives no reason. It refuses a region for a wing that is on its "
+                    "way to another base (the air view shows a transfer under way), and that "
+                    "is not its only cause")
         if plan.command != "CNavalMissionMoveCommand" or not plan.ids:
             return ""
         t = world.task_forces.get(plan.ids[0])
