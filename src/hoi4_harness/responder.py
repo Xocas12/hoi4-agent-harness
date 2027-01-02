@@ -6004,10 +6004,25 @@ class Responder:
     #: pacer.Pacer (#1567): this country's part in the pace of an unattended game.
     pacer = None
 
-    def close(self) -> None:
+    def hand_back(self) -> None:
+        """#1585: stop giving orders and give the fleets and wings back to the game's AI now. The
+        first thing a stop does (the tick loop's watch of the quit file, then ``close``): in
+        U1573B ENG's came 35 s after play-ai's ask, behind the parts of the closing that wait
+        for a save pass, a tree build or the channel. Once only; ``close`` does the rest."""
         self._stopping.set()
         if self.command_gate is not None:
             self.command_gate.stop()        # no order waits on, nor follows what is given back here
+        with self._hand_back_lock:
+            if self._handed_back:
+                return
+            self._handed_back = True
+        self._release_ai_filter()
+
+    _handed_back = False
+    _hand_back_lock = threading.Lock()
+
+    def close(self) -> None:
+        self.hand_back()
         self._chat_kick.set()
         committer = getattr(self, "_committer", None)
         if committer is not None and not committer.close():
@@ -6022,7 +6037,6 @@ class Responder:
                 pass
         if self.perception is not None:
             self.perception.stop()
-        self._release_ai_filter()
         # The wake consumer sees _stopping within its 0.5 s poll; a chat turn's commit in flight
         # finishes before the delivery it sends through closes. Both waits are bounded.
         # The commit thread is read under its lock: _queue_commit assigns it and starts it under

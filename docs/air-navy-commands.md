@@ -191,7 +191,11 @@ Against the game's AI, which runs the country and re-plans:
   task force the save shows in another fleet, or put in reserve after it was in force, ends as
   the AI's undo and is not posted again; so does an order waiting on a rebase when the wing
   arrives at another base than the ordered one. An order for more units than one command
-  carries is posted in parts. "Not taken" is one note per order, counted per unit (#1576). The planning prompt carries the newest 12 such lines
+  carries is posted in parts. "Not taken" is one note per order, counted per unit (#1576).
+  When the game takes some parts and refuses a later one, the parts it took stand: they are
+  claimed and followed, and the answer names the units the refused part held (#1585). A
+  region for a wing the last save shows in transfer, and an area for a task force in reserve,
+  are refused before posting, with what to do instead (#1585). The planning prompt carries the newest 12 such lines
   until a planning turn has finished with them. A repeat of a standing order (the same command and setting for every unit named) is
   answered "already in force" and not sent when the save read for it shows the order in force;
   that save was asked for after the harness's last post, so after any re-post. Otherwise the

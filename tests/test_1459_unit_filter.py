@@ -376,10 +376,10 @@ def test_1459_an_order_that_differs_or_has_no_standing_order_is_sent():
 
 
 def test_1459_a_fleets_area_is_in_force_only_when_it_is_the_whole_area():
-    w = anc.world(save(regions="50 51"), "GER")
+    w = anc.world(save(regions="50 51", tf_mission=1), "GER")    # on patrol (#1585: not reserve)
     plan = anc.plan_fleet({"action": "set_regions", "task_force": 7156, "region": 50}, w)
     assert anc.shows(w, "task_force", 7156, plan.check) and not anc.in_force(w, plan, 7156)
-    assert anc.in_force(anc.world(save(regions="50"), "GER"), plan, 7156)
+    assert anc.in_force(anc.world(save(regions="50", tf_mission=1), "GER"), plan, 7156)
     book = anc.Standing()
     book.claim(plan, w.hour)
     assert book.repeats(plan)

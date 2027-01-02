@@ -1551,6 +1551,21 @@ def _run_responder(responder, run_dir: Path, say, *, desk=None, link=None, tick_
 
     quit_file = Path(run_dir) / QUIT_FILE
     quit_file.unlink(missing_ok=True)             # an earlier session's ask is not this one's
+    ended = threading.Event()
+
+    def watch_quit() -> None:
+        # #1585: the ask to stop hands the units back at once, even while a turn holds the tick
+        while not ended.wait(0.5):
+            if quit_file.exists():
+                hand_back = getattr(responder, "hand_back", None)
+                if hand_back is not None:
+                    try:
+                        hand_back()
+                    except Exception as exc:  # noqa: BLE001 - close() tries again
+                        say(f"chat: the hand-back at the stop: {type(exc).__name__}: {exc}")
+                return
+
+    threading.Thread(target=watch_quit, name="quit-watch", daemon=True).start()
     try:
         responder.start_leases()                  # #1458: the DLL's leases do not wait for a tick
         while True:
@@ -1569,6 +1584,7 @@ def _run_responder(responder, run_dir: Path, say, *, desk=None, link=None, tick_
     except KeyboardInterrupt:
         return 0
     finally:
+        ended.set()
         steady = getattr(responder, "steady_save", None)
         if steady is not None:
             steady.set()                          # #1572: the others keep the steady save going

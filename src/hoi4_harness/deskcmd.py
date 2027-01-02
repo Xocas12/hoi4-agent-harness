@@ -1827,6 +1827,33 @@ class RaidRoute(_Route):
 AIRNAVY_ORDERS = ("wing_order", "fleet_order")
 
 
+def _taken_part(plan, parts: list[dict], ack) -> tuple:
+    """#1585: the plan narrowed to the units of the posts the game took, and the words for the
+    rest (the refused part's units, with the game's answer)."""
+
+    key = next((k for k in ("wing_id", "tf_id") if isinstance(plan.values.get(k), list)), None)
+    if key is None:
+        return plan, ""
+    taken = [i for part in parts for i in part.get(key) or ()]
+    rest = [i for i in plan.values[key] if i not in taken]
+    values = dict(plan.values)
+    for k in ("wing_type", "wing_id", "tf_type", "tf_id"):
+        if isinstance(values.get(k), list):
+            values[k] = [v for i, v in zip(plan.values[key], plan.values[k], strict=False)
+                         if i in taken]
+    ids = tuple(i for i in plan.ids if i in taken) if plan.ids else ()
+    kind = "wing" if key == "wing_id" else "task force"
+    why = getattr(ack, "refused", "") or ("the game's own check refused it" + cmdchannel.said(ack))
+    what = re.sub(r"\[[0-9, ]+\]", str(list(ids or taken)), plan.what, count=1)
+    return (replace(plan, values=values, ids=ids, what=what),
+            f"not posted for {kind}(s) {rest}: {why}; the part above went in, and stands")
+
+
+#: #1585: per thread, the values of each post the game took since an LLM's order began: when it
+#: went in parts and a later part was refused, the parts before it stand and are said.
+_PARTS = threading.local()
+
+
 def _halves(values: dict) -> list[dict] | None:
     """A unit order's values split in two (its unit lists halved, every other field kept), or
     None when it names fewer than two units (U1573A)."""
@@ -2032,7 +2059,8 @@ class AirNavyRoute(_Filter, _Route):
                 raise
             # U1573A: ENG's raf_west2 gave 12 wings one mission, more than one command's recipe
             # carries; the air screen takes any selection, and two commands for two halves of it
-            # are the same order. Each half is posted; the first that fails answers for all
+            # are the same order. Each half is posted; the first that fails answers for the rest, and
+            # what went before it stands (#1585: _PARTS)
             ack = None
             for part in halves:
                 ack = self._send(channel, replace(plan, values=part))
@@ -2046,9 +2074,14 @@ class AirNavyRoute(_Filter, _Route):
             # #1572: a wing or fleet order changes nothing a read of production, requests,
             # diplomacy or intelligence shows (save_guard.recent)
             with save_guard.posting(self.kind):
-                return channel.post_wait(recipe, self.ack_s)
+                ack = channel.post_wait(recipe, self.ack_s)
         except (cmdchannel.NotReady, OSError) as exc:
             raise self._later(f"{plan.command}: {type(exc).__name__}: {exc}") from exc
+        posted = getattr(_PARTS, "posted", None)
+        if posted is not None and ack is not None and getattr(ack, "posted", False) \
+                and not getattr(ack, "refused", None):
+            posted.append(dict(plan.values))    # #1585: what reached the game, part by part
+        return ack
 
     #: P1b (#1058): CStratAirEnableMissionCommand applied the region and reset the wing's mission
     #: to 0. Until that is understood it is always followed by SetMission with the mission each
@@ -2115,6 +2148,7 @@ class AirNavyRoute(_Filter, _Route):
             makes_a_wing = domain == "air" and str(args.get("action") or "") in ("deploy", "split")
             need = (save_guard.now() if makes_a_wing else
                     save_guard.after(self._stale, save_guard.every() + save_guard.FRESH_S))
+            partly = ""
             while True:
                 text = self._read(channel, need, why=f"{self.tag}'s read before a {name.replace('_', ' ')}"
                                   + (" (again: as placed by an older save it was refused)" if again else ""))
@@ -2158,7 +2192,20 @@ class AirNavyRoute(_Filter, _Route):
                     return Delivered("live", True, text=(
                         f"{name} {plan.what}: already in force (it is your standing order and "
                         f"{shows}), so nothing was sent"))
-                ack = self._send(channel, plan)
+                _PARTS.posted = []
+                try:
+                    ack = self._send(channel, plan)
+                finally:
+                    parts, _PARTS.posted = _PARTS.posted, None
+                if parts and ack is not None and not isinstance(ack, cmdchannel.Pending) \
+                        and (ack.refused or not ack.posted):
+                    # #1585: U1573B's ENG region order for 9 wings went in two parts; the
+                    # first was taken, the second refused (wing 540 was on its way), and the
+                    # answer said "refused" while 4 wings had the region and had lost their
+                    # mission to it. What was taken stands: claimed, followed and said
+                    plan, partly = _taken_part(plan, parts, ack)
+                    ack = replace(ack, posted=True, refused="", guard=False)
+                    break
                 if age is None or again or ack is None or isinstance(ack, cmdchannel.Pending) \
                         or ack.refused or ack.posted:
                     break
@@ -2219,6 +2266,8 @@ class AirNavyRoute(_Filter, _Route):
             after += f"; {cleared}"                 # U1459T: a human sees the move clear them
         placed = (f", placed by a save asked for just now (before that, {again})" if again
                   else f", placed by {of}" if age is not None else "")
+        if partly:
+            after += f"; {partly}"
         self._log(f"airnavy {self.tag}: {name} {plan.what} posted{placed}{steered}; {after}")
         return Delivered("live", True, text=f"{name} {plan.what}: posted as the {domain} screen's "
                                             f"own command{placed}{steered}; {after}")

@@ -781,6 +781,15 @@ def plan_wing(args: dict, w: World, index=None, text: str = "", me: str = "") ->
                     ("mission", 1 << bit), steer)
     if action == "region":
         rid = _region(args, index, sea, want_sea=None)
+        moving = [x.id for x in wings if x.transferring is not None]
+        if moving:
+            # #1585: the game refuses a region for a wing still on its way to a base (U1573B:
+            # the half of a 9-wing order holding wing 540 in transfer came back guard=1)
+            rest = [i for i in ids if i not in moving]
+            raise Refused(f"wing(s) {moving} are on their way to a new base, and a wing in transfer "
+                          "takes no region: give the region to "
+                          + (f"wing(s) {rest} now and to these " if rest else "them ")
+                          + "once they have arrived")
         bits = {x.mission for x in wings}
         for x in wings:
             for bit in range(len(an.AIR_MISSIONS)):
@@ -918,6 +927,13 @@ def plan_fleet(args: dict, w: World, index=None) -> Plan:
     # #1235 P10R3: the three region commands name the FLEET, not the task force. Their check
     # (0xc77610) casts the handle to CFleet, so a task force's handle was refused every time, with
     # no reason; the regions are the fleet's, shared by its task forces (every save read agrees).
+    if t.mission == RESERVE and action in ("add_region", "set_regions"):
+        # #1585: U1573B's SOV 564 (fleet 1836, then 9266) was in reserve for both its area
+        # orders; each was posted and never took. The navy screen keeps no area for a fleet in
+        # reserve, so the order is refused now, with what to do instead
+        raise Refused(f"task force {t.id} is in reserve, and a fleet in reserve keeps no mission "
+                      "area: give it a mission that uses one first (fleet_order action mission: "
+                      "patrol, strike_force, convoy_raiding or convoy_escort), then its area")
     if action == "add_region":
         if rid in t.regions:
             raise Refused(f"region {rid} is already in task force {t.id}'s mission area")
@@ -931,11 +947,6 @@ def plan_fleet(args: dict, w: World, index=None) -> Plan:
         return Plan("CNavalMissionRemoveRegionCommand", {"tf_id": t.fleet, "region": [rid]},
                     f"region {rid} taken out of fleet {t.fleet}'s area (task force {t.id})")
     warn = out_of_reach_warning(w, t, (rid,))
-    if t.mission == RESERVE:
-        # #1568: U1459T's SOV 571 and 564 were in reserve, and their areas never took
-        warn = "; ".join(x for x in (warn, f"task force {t.id} is in reserve, and a fleet in "
-                                     "reserve keeps no mission area: give it a mission that "
-                                     "uses one first, or the area will not take") if x)
     return Plan("CNavalMissionSetRegionsCommand", {"tf_id": t.fleet, "region": [rid]},
                 f"fleet {t.fleet}'s area (task force {t.id}) set to region {rid}", "task_force",
                 (t.id,), ("has_region", rid), warn=warn)

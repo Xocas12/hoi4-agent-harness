@@ -8,6 +8,8 @@ change with no explanation. Here: a base the save proves lost ends the order as 
 rebase the LLM orders ends the wing's mission and region orders as superseded and says so in the
 same answer; an undo with no such explanation is still counted and kept whole."""
 
+import pytest
+
 from hoi4_harness import airnavy_cmd as anc
 from test_1084_airnavy_route import save
 
@@ -224,10 +226,12 @@ def test_1568_a_wing_order_never_seen_in_force_is_not_an_undo():
     assert not book.claims
 
 
-def test_1568_an_area_order_for_a_fleet_in_reserve_warns_before_it_is_posted():
-    plan = anc.plan_fleet({"action": "set_regions", "task_force": 7156, "region": 30},
-                          anc.world(save(tf_mission=8), "GER"))
-    assert "is in reserve, and a fleet in reserve keeps no mission area" in plan.warn
+def test_1568_an_area_order_for_a_fleet_in_reserve_says_so_before_it_is_posted():
+    """#1585 made the warning a refusal: U1573B's SOV 564 was posted twice and never took."""
+    with pytest.raises(anc.Refused, match="is in reserve, and a fleet in reserve keeps no "
+                                          "mission area"):
+        anc.plan_fleet({"action": "set_regions", "task_force": 7156, "region": 30},
+                       anc.world(save(tf_mission=8), "GER"))
 
 
 def test_1568_the_llms_release_of_a_wing_ends_its_orders_as_superseded():
