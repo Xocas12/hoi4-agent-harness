@@ -321,10 +321,11 @@ class TurnLooks:
         """One look, as a look somebody waits for (#1624): under the clock hold's peek when
         the sight has one (#545), and, like the model's own look (#1572), answered first:
         until it is, three seconds at the most, no heavy job of this process is given its
-        turn and one that pauses stands still."""
+        turn and one that pauses stands still. The log's turns line counts how long the jobs
+        stood still for these looks (#1630, heavy.stood_words)."""
         waited_for = (getattr(self.sight, "peek", None) is not None
                       or getattr(self.sight, "orders", None) is not None)
-        with heavy.urgent():
+        with heavy.urgent(heavy.FOR_A_TURN):
             if waited_for:
                 out = self.sight.look(ident, fallback=self.fallback, peek=True)
             else:

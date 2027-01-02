@@ -438,6 +438,32 @@ over 10 s, the turns whose looks told the model that something could not be look
 many of those were cut at the cap. U1599A: 15 looks over 10 s, 53 of 75 turns told of a miss
 (speak turns 21 of 25, chat turns 32 of 50), 47 cut.
 
+What this costs the heavy jobs (a tree build, a save pass, the pages): while a look somebody
+waits for is answered they stand still, at their pauses and when they ask for a turn
+(`heavy.urgent`: the model's own looks since #1572, the looks made for a turn since #1624). One
+look holds them for `heavy.URGENT_S`, 3 s, at the most, and for as long as it takes when it is
+answered sooner.
+
+| looks | the most they hold a heavy job up |
+|---|---|
+| the looks before a turn: four at the most (up to eight states in one look, three countries) | 12 s a turn |
+| the looks a turn's drafted lines need: they share `prelook.CHECK_LOOKS_CAP_S`, 4 s, and the last one started can be out 3 s past that | 7 s a turn |
+| a look the model makes | 3 s a look |
+
+So a turn's own looks hold a job up for 19 s at the most, and that takes every one of them to
+be out for 3 s or more, which is a look that waits for the save's screen (a game that is not
+live) or for a game that does not answer. Looks answered in under a second hold the jobs for 1
+to 4 s a turn. At U1599A's 12 to 27 turns with looks a seat in the hour the bound is 228 to 513
+s of the hour per seat, and looks of a second each would make it 12 to 108 s.
+
+What it was in a run is in each seat's log (#1630). The turns line (`heavy turns since the last line:
+...`, once a minute in which a job waited) ends with `jobs stood still for looks <N> times, <S> s
+since the start (<T> s of them for a turn's looks)`: every second a job stood still at a pause
+for a look, or was next for a free turn and kept from it by one, since the responder's process
+began. The seconds are each job's, so two jobs that stood at once count twice; two looks at once
+count for the one that began first. `look_counts.py` prints the last of these per seat, added up
+over the responder's starts, on the line below its table.
+
 ### A look of the own country and the read of a new save (#949)
 
 The own country's screens come from the picture `world.WorldObserver` holds of the newest save.
