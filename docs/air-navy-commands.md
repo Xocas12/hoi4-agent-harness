@@ -174,6 +174,19 @@ country may not use, a region already in (or not in) a task force's area. The en
 with class tests on, decides the rest. After a post the next save is read back. The view
 `air_navy_command` lists the ids, bases, regions, can-fly missions and standing orders.
 
+What the route needs of a save is a reading of it (`airnavy_cmd.world`: the wings, the air
+bases, the task forces and fleets, the ports), up to a second of computing on a real save. It
+is made once for a save's text and a country and shared (#1634): the orders one save places
+and the standing pass that reads the same save take the one reading, and whoever asks while
+it is being made waits for it instead of making another. Only the reading of the save is
+shared. What the route posted since the save was asked for (the orders before, a rebase, a
+task force's mission) is put over a copy for each order, never into the reading. A save with
+another text is read anew, and as many readings are kept as texts' memos are (one, or the last
+four where nobody plays). The view's looks read the save watch's own copy of the save, so they
+share a reading among themselves. The log says once a minute at the most how much was shared,
+in a line of this form: `airnavy GER: readings of a save since the start: 40 asked for, 22
+made, 18 taken from one made before`.
+
 Against the game's AI, which runs the country and re-plans:
 
 - agreeing steering: an air mission on a region also sends `air_mission` (that region, that
