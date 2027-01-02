@@ -1594,7 +1594,8 @@ class Standing:
     def text(self) -> list[str]:
         with self.lock:
             # #1459: an undo is said with what it means for the LLM: the order was posted again
-            # (the next save says whether it holds), and a third of the orders of one full game repeated such an order
+            # (the next save says whether it holds), and a third of the orders of one full game
+            # repeated such an order
             return [f"{c.what}: " + (
                 f"waiting: wing {c.id} is on its way to air base {c.waiting}, and it is posted "
                 "again when it arrives" if c.waiting is not None
