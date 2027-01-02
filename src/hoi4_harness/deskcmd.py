@@ -1546,21 +1546,52 @@ class RaidRoute(_Route):
         said[lane] = why
         return why
 
-    def _saved(self) -> tuple[list, str]:
+    def _skipped(self, newest, date: str | None) -> str:
+        """#1566: why the newest file of the folder is not read as this game's newest save, for
+        the log once per file ('' after the first time)."""
+        from . import world
+
+        told = self.__dict__.setdefault("_skips_told", set())
+        key = str(newest)
+        if key in told:
+            return ""
+        told.add(key)
+        day = world.save_day(newest)
+        campaign = world.CAMPAIGN
+        try:
+            mtime = newest.stat().st_mtime
+        except OSError:
+            mtime = None
+        if campaign is not None and (mtime is None or mtime < campaign.started):
+            why = "it was written before this session and is not the save this game was loaded from"
+        elif date and day:
+            why = f"it is of {day} and the game is at {date}"
+        else:
+            why = "it does not fit this game"
+        return f"incoming raids: the save {newest.name} is not read: {why}"
+
+    def _saved(self, date: str | None = None) -> tuple[list, str]:
         """#1502 W1: the raids on us from the newest save on disk, once per save, compared with
-        the last one read here (projects_raids.feed_save), not with the tree's builds."""
-        from . import fresh_save, heavy, projects_raids
+        the last one read here (projects_raids.feed_save), not with the tree's builds. #1566:
+        the newest save of this session and this game (world.newest_save: the game's date, the
+        session, the save it was loaded from), never a leftover of another game."""
+        from . import fresh_save, heavy, projects_raids, world
         from .adapters import savegame as sg
 
-        path = fresh_save.newest_save(self.autosave.parent)
+        folder = self.autosave.parent
+        path = world.newest_save(folder, date)
+        newest = fresh_save.newest_save(folder)
+        skip = ""
+        if newest is not None and newest != path and not newest.stem.endswith("_temp"):
+            skip = self._skipped(newest, date)
         if path is None or path.stem.endswith("_temp"):
-            return [], ""
+            return [], skip
         try:
             mark = (str(path), path.stat().st_mtime_ns)
         except OSError:
-            return [], ""
+            return [], skip
         if mark == getattr(self, "_fed_mark", None):
-            return [], ""
+            return [], skip
         from .prodcmd import whole
 
         # #1553: a heavy job like the others, and the text every reader of this save shares
@@ -1576,21 +1607,22 @@ class RaidRoute(_Route):
                     f"incoming raids: the save {path.name} is not a whole text save", "save")
             self._fed_mark = mark
             out = projects_raids.feed_save(text, self.tag, self.index)
-            return out, (f"incoming raids from the save {path.name} "
-                         f"({projects_raids.save_date(text)}): {len(out)} new")
+            read = (f"incoming raids from the save {path.name} "
+                    f"({projects_raids.save_date(text)}): {len(out)} new")
+            return out, "; ".join(n for n in (skip, read) if n)
 
     def read_saves(self, date: str | None = None) -> tuple[list, str]:
-        """#1502: the save half of :meth:`warn`: the newest save on disk, once (``date`` unused:
-        the save has its own). Never raises."""
+        """#1502: the save half of :meth:`warn`: the newest save of this game on disk, once
+        (``date``, the game's date, picks it: #1566). Never raises."""
         try:
-            return self._saved()
+            return self._saved(date)
         except Exception as exc:  # noqa: BLE001 - a bad save must never stop the reads
             return [], self._why_not(f"incoming raids: the save read failed: "
                                      f"{type(exc).__name__}: {exc}", "save")
 
     def warn(self, date: str | None) -> tuple[list, str]:
         """#1502: both reads, the save's then the game's (:meth:`read_saves`, :meth:`sweep`)."""
-        got, note = self.read_saves()
+        got, note = self.read_saves(date)
         more, more_note = self.sweep(date)
         return got + more, "; ".join(n for n in (note, more_note) if n)
 
