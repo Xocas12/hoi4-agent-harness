@@ -311,10 +311,10 @@ class HeldRequestRoute(_Filter, RequestRoute):
         return one.name or f"a request of kind {one.asked.kind:#x}"
 
     def unanswered(self) -> str:
-        """The requests the LLM was told of and has not answered, in a few words each."""
-        with self._lock:
-            return "; ".join(f"{w.country}'s {self._name(w)}, id {w.asked.id}"
-                             for w in self.waiting.values() if w.told and not w.posted)
+        """The requests the LLM was told of and has not answered, in a few words each. Read without
+        the lock: the watch has it while it posts an answer, which may wait its turn (#1521)."""
+        return "; ".join(f"{w.country}'s {self._name(w)}, id {w.asked.id}"
+                         for w in list(self.waiting.values()) if w.told and not w.posted)
 
     # --- the watch (the responder's tick) ---------------------------------------------------------
 

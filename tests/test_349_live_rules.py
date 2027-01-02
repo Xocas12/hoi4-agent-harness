@@ -14,6 +14,14 @@ def state_line(h: int, pp: float, tag: str = "GER") -> str:
     return f"{STAMP.format(h=h)}: LLMB|v5|state|tag={tag}|pp={pp}|stab=60|ws=40"
 
 
+def judged(r) -> None:
+    """One tick of the responder ``r``, and the end of its judge thread's pass (#1521)."""
+    r.tick()
+    judge = r._judge_thread
+    if judge is not None:
+        judge.join(10)
+
+
 class Rig:
     def __init__(self, tmp_path, launched=None):
         if launched is not None:
@@ -175,7 +183,7 @@ def test_349_the_responder_holds_a_conditional_rule_and_sends_its_orders_when_it
                for live_rules_text in ("conditional: judged live by the harness",))
     assert r.plan["rules"][0]["live"] is True and r.live_rules.held("spend")
     r.live_rules.on_batch({"stamp": (1939, 9, 1, 3), "numbers": {"pp": 200.0}})
-    r.tick()
+    judged(r)
     assert len(d.queue) == 1                          # its order is queued for the channel
     sess.is_ready = True
     assert d.queue.step() and sess.sent == [ORDER]
