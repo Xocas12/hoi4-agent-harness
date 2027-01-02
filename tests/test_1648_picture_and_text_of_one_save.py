@@ -148,6 +148,22 @@ def test_1648_a_context_keeps_its_own_save_when_the_reader_moves_on(game, months
     assert save_day(tree._save_text[1]) == "1936.5.1.12"        # which the tree goes on with
 
 
+def test_1648_only_the_readers_own_picture_holds_a_saves_bytes(game, months):  # noqa: F811
+    own, tree, _pairs, april, may = months
+    save = game["saves"] / "autosave.hoi4"
+    write(save, april)
+    first = own.refresh(state("1936-04-02"))
+    assert "_save_bytes" in first.__dict__
+    write(save, may)
+    second = own.refresh(state("1936-05-02"))                   # no build came in between
+    assert "_save_bytes" not in first.__dict__ and "_save_bytes" in second.__dict__
+    tree.refresh()
+    assert "_save_bytes" not in second.__dict__
+    compared = tree._prev_ctx                                   # kept until the next comparison
+    assert compared.world is second and compared._text_source is None
+    assert save_day(compared.save_text) == "1936.5.1.12" and compared.save_key[1] == save.stat().st_mtime
+
+
 def test_1648_the_log_says_which_build_was_left_out():
     import collections
     from types import SimpleNamespace

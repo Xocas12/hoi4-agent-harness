@@ -2521,12 +2521,12 @@ class WorldFile:
         """The save's text for the pages (_save_text_keyed without the key)."""
         return WorldFile._save_text_keyed(self, path)[1]
 
-    def _pictured_text(self, world, mark) -> tuple[tuple, str] | None:
+    def _pictured_text(self, world, mark, kept=None) -> tuple[tuple, str] | None:
         """``(key, text)`` made from the bytes ``world`` was read from, which are let go with it
         (the context, and this tree, hold the text from then on); None when they are not there. #1648: a
         catch-up read gives the picture of a save the watch has not come to, and the game can
         write the next one over the file before anything here asked for the text."""
-        kept = getattr(world, "__dict__", {}).pop("_save_bytes", None)
+        kept = getattr(world, "__dict__", {}).pop("_save_bytes", None) or kept
         if kept is None:
             return None
         from . import readings
@@ -2542,7 +2542,7 @@ class WorldFile:
             self._save_text = (key, text)
         return key, text
 
-    def _save_text_keyed(self, path, world=None) -> tuple[tuple | None, str]:
+    def _save_text_keyed(self, path, world=None, kept=None) -> tuple[tuple | None, str]:
         """``(key, text)`` of the save for the pages, read once per save version and counted in
         ``save_reads`` (a page that needs it costs one read per save, not one per build).
         ``key`` is the ``(path, mtime, size)`` of the read the text came from, which the plugin
@@ -2555,8 +2555,9 @@ class WorldFile:
         23 pages under the old save's date, read in the caller's thread (the responder's tick).
 
         ``world``: the World of the picture, which says what save it is of; the observer may
-        have read the next one since. Where that save's text is not to be had any more the
-        answer is SAVE_GONE, never another save's text (#1648)."""
+        have read the next one since. ``kept``: the bytes it was read from, as the context took
+        hold of them (the observer lets go of them with its next picture). Where that save's text
+        is not to be had any more the answer is SAVE_GONE, never another save's (#1648)."""
         if not path:
             return None, ""
         try:
@@ -2582,7 +2583,7 @@ class WorldFile:
                     self._save_text = shared
                     return shared
                 # neither is at hand: no page or detector had asked for that save's text
-                return (WorldFile._pictured_text(self, world, pictured)
+                return (WorldFile._pictured_text(self, world, pictured, kept)
                         or ((*pictured[:2], 0), SAVE_GONE))
             shared = WorldFile._shared_save_text(self, key)
             if shared is not None:
@@ -2602,7 +2603,7 @@ class WorldFile:
                     readings.text_is(key, text)
                 elif pictured is not None and pictured[0] == key[0]:
                     # #1648: written over between the look at it and the read
-                    return (WorldFile._pictured_text(self, world, pictured)
+                    return (WorldFile._pictured_text(self, world, pictured, kept)
                             or ((*pictured[:2], 0), SAVE_GONE))
             except sg.SaveCutShort:
                 # #891: the file was cut short after the picture was read from it. The pages go
@@ -2784,7 +2785,8 @@ class WorldFile:
                 live = None
         source = self._save_text_keyed
         if "_save_mark" in getattr(src.world, "__dict__", {}):
-            source = functools.partial(source, world=src.world)
+            source = functools.partial(source, world=src.world,
+                                       kept=src.world.__dict__.get("_save_bytes"))
         ctx = PageContext(src, live, text_source=source)
         ctx.contradictions = [a for a in alerts(src) if "still shows a war" in a or "NEW WAR" in a]
         # What the domain pages and detectors of Tracks 8/9 read besides the shared fields
@@ -2920,6 +2922,7 @@ class WorldFile:
             return False
         # the text is here now: the bytes it was to be made from have done their work
         ctx.world.__dict__.pop("_save_bytes", None)
+        ctx._text_source = None         # (it holds them too; the context has its text and key)
         return gone
 
     def _detect(self, ctx, src: Sources, report: Report) -> None:

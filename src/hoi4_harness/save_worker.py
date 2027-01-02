@@ -949,7 +949,9 @@ def own(path, me: str, *, layer=None, also=(), division_names=None, mark=None):
         mark = at[1]
     if _SHARE is not None and mark is not None:
         _send_for_readings(child, key, mark, me)
-    world.__dict__["_save_bytes"] = (key, data)     # until the world tree has its text (#1648)
+    # #1648: until the world tree has its text. ``data`` is what the child parsed: _adopt gives
+    # the bytes of the version the answer names, or raises.
+    world.__dict__["_save_bytes"] = (key, data)
     _note(child, "own", began, answered, meta)
     return world
 

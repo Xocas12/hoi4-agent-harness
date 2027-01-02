@@ -2779,6 +2779,9 @@ class WorldObserver:
             # #1648: which save it is of, for the text that goes with it
             # (world_file.WorldFile._save_text_keyed)
             world.__dict__["_save_mark"] = key
+        if self.world is not None and self.world is not world:
+            # a build that is at the picture before has its own hold of these (WorldFile._context)
+            getattr(self.world, "__dict__", {}).pop("_save_bytes", None)
         before = faction_members(self.world)
         with self._swap():
             self.world = world
