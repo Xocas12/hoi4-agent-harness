@@ -2775,6 +2775,10 @@ class WorldObserver:
     def _take_in(self, world: World, key: tuple) -> None:
         """The moment a new picture goes in: the world, the front history, the ledger and the
         key together, with no look from the picture held across it."""
+        if hasattr(world, "__dict__"):
+            # #1648: which save it is of, for the text that goes with it
+            # (world_file.WorldFile._save_text_keyed)
+            world.__dict__["_save_mark"] = key
         before = faction_members(self.world)
         with self._swap():
             self.world = world
@@ -2795,7 +2799,18 @@ class WorldObserver:
         names = self.names()
         world = save_worker.own(path, self.me, layer=self.layer, also=also, division_names=names)
         if world is None:
+            from .adapters import savegame as sg
+
+            try:
+                when = Path(path).stat().st_mtime_ns
+            except OSError:
+                when = None             # read_world says what is wrong with it
             world = read_world(path, self.me, layer=self.layer, also=also, division_names=names)
+            held = sg.held_bytes()
+            if (held is not None and held[0][:2] == (str(Path(path).resolve()), when)
+                    and hasattr(world, "__dict__")):
+                # #1648: what it was read from (another reader may have taken the next save since)
+                world.__dict__["_save_bytes"] = held
         return world
 
     def _publish_ledger(self, world: World) -> None:

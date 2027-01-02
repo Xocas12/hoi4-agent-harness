@@ -32,6 +32,7 @@ writes a new save), writes each file atomically, and answers ``lookup(view, id)`
 from __future__ import annotations
 
 import collections
+import functools
 import hashlib
 import json
 import os
@@ -1547,6 +1548,14 @@ PAGE_MODULES = ("front_page", "front_alerts", "navy_page", "air_page", "spy_page
 LOG_KEPT = 2000
 
 
+class _Gone(str):
+    """No text: the save a picture came from was written over, and its bytes are gone (#1648)."""
+
+
+#: What ``save_text`` is then. Told by identity; to a reader it is an empty text.
+SAVE_GONE = _Gone("")
+
+
 class PageContext:
     """What a registered page renders from. ``save_text`` is read lazily (once per save) because
     most pages never need it; ``fog`` is the fog module (``fog.show`` / ``fog.allowed``): every
@@ -2354,6 +2363,9 @@ class WorldFile:
         #: takes them out); each runs after its build's files are written.
         self._late_alerts: list = []
         self.alert_runs: collections.deque[AlertRun] = collections.deque(maxlen=200)
+        #: #1648: the builds left without detectors and pages because their save's text was gone,
+        #: ``(build, save date)``, until the responder's log has taken them out.
+        self.texts_gone: collections.deque[tuple[int, str]] = collections.deque(maxlen=50)
         self._names: dict[str, str] | None = None
         self._save_key: tuple | None = None
         self._public = None
@@ -2509,7 +2521,28 @@ class WorldFile:
         """The save's text for the pages (_save_text_keyed without the key)."""
         return WorldFile._save_text_keyed(self, path)[1]
 
-    def _save_text_keyed(self, path) -> tuple[tuple | None, str]:
+    def _pictured_text(self, world, mark) -> tuple[tuple, str] | None:
+        """``(key, text)`` made from the bytes ``world`` was read from, which are let go with it
+        (the context, and this tree, hold the text from then on); None when they are not there. #1648: a
+        catch-up read gives the picture of a save the watch has not come to, and the game can
+        write the next one over the file before anything here asked for the text."""
+        kept = getattr(world, "__dict__", {}).pop("_save_bytes", None)
+        if kept is None:
+            return None
+        from . import readings
+        from .adapters import savegame as sg
+
+        name, data = kept
+        when = mark[1] if abs(name[1] / 1e9 - mark[1]) < 1e-5 else name[1] / 1e9
+        key = (mark[0], when, len(data))
+        text = sg.written_of(name, data)
+        readings.text_is(key, text)             # what the save worker read of it
+        held = self._save_text
+        if held is None or held[0][1] <= key[1]:        # not in the place of a newer save's
+            self._save_text = (key, text)
+        return key, text
+
+    def _save_text_keyed(self, path, world=None) -> tuple[tuple | None, str]:
         """``(key, text)`` of the save for the pages, read once per save version and counted in
         ``save_reads`` (a page that needs it costs one read per save, not one per build).
         ``key`` is the ``(path, mtime, size)`` of the read the text came from, which the plugin
@@ -2519,7 +2552,11 @@ class WorldFile:
         autosave over the same file, and the tree's observer has it only once the session's
         own reader has read it: until then the pages keep the text of the picture's save (held
         here, or the watch's). Taking the file's text by its stat put the new save's facts on
-        23 pages under the old save's date, read in the caller's thread (the responder's tick)."""
+        23 pages under the old save's date, read in the caller's thread (the responder's tick).
+
+        ``world``: the World of the picture, which says what save it is of; the observer may
+        have read the next one since. Where that save's text is not to be had any more the
+        answer is SAVE_GONE, never another save's text (#1648)."""
         if not path:
             return None, ""
         try:
@@ -2529,10 +2566,14 @@ class WorldFile:
         key = (str(path), stat.st_mtime, stat.st_size)
         with self._lock:
             held = self._save_text
-            if held is not None and held[0] == key:
+            observer = getattr(self, "_observer", None)
+            pictured = getattr(world, "__dict__", {}).get("_save_mark")
+            if pictured is None:
+                world, pictured = getattr(observer, "world", None), getattr(observer, "_key", None)
+            written_over = pictured is not None and pictured[0] == key[0] and pictured[1] != key[1]
+            if held is not None and held[0] == key and not written_over:
                 return held
-            pictured = getattr(getattr(self, "_observer", None), "_key", None)
-            if pictured is not None and pictured[0] == key[0] and pictured[1] != key[1]:
+            if written_over:
                 # the file is no longer the save the picture came from
                 if held is not None and tuple(held[0][:2]) == tuple(pictured[:2]):
                     return held
@@ -2540,7 +2581,9 @@ class WorldFile:
                 if shared is not None:
                     self._save_text = shared
                     return shared
-                # neither is at hand (no page had asked for that save's text): the file's
+                # neither is at hand: no page or detector had asked for that save's text
+                return (WorldFile._pictured_text(self, world, pictured)
+                        or ((*pictured[:2], 0), SAVE_GONE))
             shared = WorldFile._shared_save_text(self, key)
             if shared is not None:
                 # the session's watch read these very bytes (WorldWatch._data): no second read
@@ -2557,6 +2600,10 @@ class WorldFile:
                     from . import readings
 
                     readings.text_is(key, text)
+                elif pictured is not None and pictured[0] == key[0]:
+                    # #1648: written over between the look at it and the read
+                    return (WorldFile._pictured_text(self, world, pictured)
+                            or ((*pictured[:2], 0), SAVE_GONE))
             except sg.SaveCutShort:
                 # #891: the file was cut short after the picture was read from it. The pages go
                 # on with the text of the save the picture came from, not with '' or a part.
@@ -2735,7 +2782,10 @@ class WorldFile:
                 live = self._front.snapshot() if hasattr(self._front, "snapshot") else self._front
             except Exception:  # noqa: BLE001 - the overlay is extra
                 live = None
-        ctx = PageContext(src, live, text_source=self._save_text_keyed)
+        source = self._save_text_keyed
+        if "_save_mark" in getattr(src.world, "__dict__", {}):
+            source = functools.partial(source, world=src.world)
+        ctx = PageContext(src, live, text_source=source)
         ctx.contradictions = [a for a in alerts(src) if "still shows a war" in a or "NEW WAR" in a]
         # What the domain pages and detectors of Tracks 8/9 read besides the shared fields
         # (front_model.from_context, domain_glue's ViewContext, dlc_page, spy_page).
@@ -2765,7 +2815,11 @@ class WorldFile:
             # #1553: between two parts of a build (no lock is held at any of these points) the
             # heavy turn goes to whoever waits for it
             _handed_on(seconds)
-            built += page_sections(ctx, base, between=lambda: _handed_on(seconds))
+            if self._text_gone(ctx):        # the pages stay as the last build had them
+                built += [sec for sec in (self._last[1] if self._last is not None else [])
+                          if sec.source == "page" and sec.path not in base]
+            else:
+                built += page_sections(ctx, base, between=lambda: _handed_on(seconds))
             _handed_on(seconds)
         # (what the build waited for its turn is a part of its own, not the render's)
         seconds["render"] = time.time() - started - (seconds.get("heavy turn", 0.0) - before)
@@ -2837,16 +2891,36 @@ class WorldFile:
         # from their reader for up to two minutes. The INDEX does list the alerts: it is written
         # again with them, unless a newer build has written its own meanwhile (_detect).
         kept = src.alerts
-        self._detect(ctx, src, report)
+        gone = self._text_gone(ctx)
+        if gone:
+            # #1648: no detectors and no pages over another save's text. _prev_ctx stays, so the
+            # next build that has its text compares with the last one that was compared.
+            self.texts_gone.append((generation, src.save_date))
+        else:
+            self._detect(ctx, src, report)
         with self._lock:
             if self._last is not None and self._last[0] is src and src.alerts != kept:
                 self._write_index()
                 report.index_chars = len(self._texts[INDEX])
         # (where a detector handed the turn on, another thread's build may have been written
         # meanwhile: its pages are the newer ones, and are not put back to this build's)
-        if self.pages == "after" and self._last is not None and self._last[0] is src:
+        if self.pages == "after" and not gone and self._last is not None and self._last[0] is src:
             self._queue_pages(ctx, base)
         return report
+
+    @staticmethod
+    def _text_gone(ctx) -> bool:
+        """Whether the text of the save ``ctx``'s picture came from is not to be had any more.
+        It is read here, before the next save can take its place, and kept in the context."""
+        if "_save_mark" not in getattr(ctx.world, "__dict__", {}):
+            return False
+        try:
+            gone = ctx.save_text is SAVE_GONE
+        except Exception:  # noqa: BLE001 - whoever asks for the text says so
+            return False
+        # the text is here now: the bytes it was to be made from have done their work
+        ctx.world.__dict__.pop("_save_bytes", None)
+        return gone
 
     def _detect(self, ctx, src: Sources, report: Report) -> None:
         """Every alert detector over the last build's context and this one's, in the same call as

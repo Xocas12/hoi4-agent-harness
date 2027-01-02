@@ -673,6 +673,14 @@ measure; nothing here was timed beside a game.
   run, each with its date. The build line's seconds
   end with the files; a line of its own, `alerts of build N ... out in T s`, gives the build's
   and the detectors' seconds and their sum.
+* A picture and its text are of one save (#1648). A catch-up read gives the tree the picture of
+  a save the watch has not come to, and the game can write the next save over the file before
+  the tree has asked for the text: it then took the file's, so detectors compared one save's
+  country with the next one's text, and the save worker's readings did not fit. Now the world an
+  own reader has read keeps the bytes it was read from until the tree has the text of that
+  save, or the reader's next picture takes its place: one save's per country at the most.
+  Where they are gone the build runs no detectors and renders no pages, the log says so, and
+  the next build compares with the last one that ran them.
 * One save for every country, and looks first (#1572, `save_guard.py`, `heavy.py`,
   `world_public.py`). In the war run of 01-02 (nobody playing, 636 game days an hour) each
   country built its sections from about one save in four, 17 game days old at the median: a
