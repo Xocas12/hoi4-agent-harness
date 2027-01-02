@@ -200,7 +200,10 @@ Against the game's AI, which runs the country and re-plans:
   When the game takes some parts and refuses a later one, the parts it took stand: they are
   claimed and followed, and the answer names the units the refused part held (#1585). A
   region for a wing the last save shows in transfer, and an area for a task force in reserve,
-  are refused before posting, with what to do instead (#1585). The planning prompt carries the newest 12 such lines
+  are refused before posting, with what to do instead (#1585).
+  A mission or region given after the LLM's own rebase waits for that rebase even when the
+  save it was placed by does not show the transfer yet, and is posted again on arrival; a
+  rebase that never begins ends it as not taken (#1606). The planning prompt carries the newest 12 such lines
   until a planning turn has finished with them. A repeat of a standing order (the same command and setting for every unit named) is
   answered "already in force" and not sent when the save read for it shows the order in force;
   that save was asked for after the harness's last post, so after any re-post. Otherwise the
