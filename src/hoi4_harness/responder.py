@@ -5372,8 +5372,13 @@ class Responder:
             ran = runs.popleft()
             self._log(f"responder {self.tag}: world tree: alerts of build {ran.generation} for "
                       f"{ran.date or '?'} " + (f"(save of {ran.save_date}) " if ran.save_date else "")
-                      + f"out in {ran.build_s + ran.seconds:.1f} s: build {ran.build_s:.1f} s, "
-                      f"detectors {ran.seconds:.1f} s (heavy turn {ran.turn_s:.1f} s)")
+                      + f"out in {ran.build_s + ran.waited_s + ran.seconds:.1f} s: "
+                      f"build {ran.build_s:.1f} s, detectors {ran.seconds:.1f} s "
+                      f"(heavy turn {ran.turn_s:.1f} s)"
+                      + (f", waited {ran.waited_s:.1f} s for those of build {ran.behind}"
+                         if ran.behind else "") + (f" ({ran.why})" if ran.why else "")
+                      + (f"; readings: {ran.kept} kept, {ran.read} read"
+                         if ran.kept or ran.read else ""))
         pages = getattr(tree, "last_pages", None)
         if pages is not None and pages != getattr(self, "_tree_pages_said", None):
             self._tree_pages_said = pages

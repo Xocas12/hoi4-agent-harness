@@ -31,6 +31,7 @@ from hoi4_harness import (
 @pytest.fixture(autouse=True)
 def _nothing_kept(monkeypatch):
     monkeypatch.delenv("HOI4_DETECTOR_READINGS", raising=False)
+    monkeypatch.setattr(readings, "TEXTS_KEPT", 2)      # what goes first is told with two
     readings.forget()
     yield
     readings.forget()

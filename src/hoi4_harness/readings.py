@@ -13,10 +13,11 @@ read with (the tag, the sides of a war: compared by value) and the ``objects`` (
 the very same object, held here). ``make`` must answer from those alone.
 
 Every answer is handed out as a copy and a copy is what is kept, so a caller that changes its
-answer changes nobody else's. The readings of TEXTS_KEPT texts stay (the two a build compares).
-After a save pass those of every text that nothing reads any more go (hooks.settle_texts), which
-leaves one save's readings; a reading holds no text. ``HOI4_DETECTOR_READINGS=0`` turns the
-keeping off: every reading is then read from its text each time, as before.
+answer changes nobody else's. The readings of TEXTS_KEPT texts stay (the two a build compares,
+and the next save's). After a save pass those of every text that nothing reads any more go
+(hooks.settle_texts), which leaves one save's readings; a reading holds no text.
+``HOI4_DETECTOR_READINGS=0`` turns the keeping off: every reading is then read from its text
+each time, as before.
 """
 
 from __future__ import annotations
@@ -27,8 +28,9 @@ import threading
 
 from . import hooks
 
-#: The texts whose readings stay: the two a build compares.
-TEXTS_KEPT = 2
+#: The texts whose readings stay: the two a build compares, and the next save's, which the save
+#: worker may send before that comparison is over. Under 0.1 MB a text.
+TEXTS_KEPT = 3
 _LOCK = threading.Lock()
 
 
