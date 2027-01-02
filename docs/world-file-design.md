@@ -714,6 +714,18 @@ measure; nothing here was timed beside a game.
   2.5 at the oldest. What is left is mostly not this route's: the reads of production and
   intelligence after the country's own posts, the deploys, and the steady save. Nothing of
   this has run beside a game yet.
+* The public half of a save is parsed once for all countries (#1591, `shared_parse.py`,
+  `save_worker.py`). Four responders each parsed the same public half of each save and only
+  then their own. Where nobody plays and the PC reads at once (#1572's measure), the first
+  responder at a save has its helper process parse the public half and writes the answer to
+  the session's folder; the others take it, and each country's worker parses the own half
+  meanwhile. A lock the system lets go when its holder dies says who parses. A responder that
+  has waited 20 s for the answer parses for itself, and an answer is taken only whole (a
+  sha256) and only for the same version of the file. Everything a pass publishes is of the
+  save it began with. The worker then reads for the detectors what needs only the save's text
+  and the country's tag (the air reserve, the idle wings, the outdated lines, the bomb stock),
+  from the text with the game's line ends, as they read it. `HOI4_SHARED_PARSE=0` turns this
+  off. Not measured yet, neither on the bench nor beside a game.
 * The lines say where the time went. The build line ends with the seconds of each part (`log`,
   `own save`, `public read`, `public save`, `render`, `write`) and the log passes since the
   last line: how many, their seconds, the ticks whose pass was held back, the passes asked
