@@ -754,6 +754,9 @@ class PlayPane:                                                 # pragma: no cov
         self.pause_words = dict(play_model.PAUSE)
         self.v_pause = combo("Pausing the game", list(self.pause_words.values()),
                              self.pause_words[c.pause or base["pause"]])
+        self.pace_words = dict(play_model.PACE)
+        self.v_pace = combo("Speed when nobody plays", list(self.pace_words.values()),
+                            self.pace_words[c.pace or base["pace"]])
         self.v_direct = tk.BooleanVar(value=c.direct)
         self.v_debrief = tk.BooleanVar(value=c.debrief)
         self.v_spectate = tk.BooleanVar(value=c.spectate)
@@ -1046,6 +1049,7 @@ class PlayPane:                                                 # pragma: no cov
         words = {v: k for k, v in play_model.LEVELS.items()}
         talk = {v: k for k, v in self.talk_words.items()}
         pause = {v: k for k, v in self.pause_words.items()}
+        pace = {v: k for k, v in self.pace_words.items()}
         tell = dict(self.choices.tell)
         tell.update({tag: var.get() for tag, var in self._instructions.items()})
         saved = play_model.same_matchup(self.games, self.choices.me, self.choices.ais)
@@ -1066,7 +1070,8 @@ class PlayPane:                                                 # pragma: no cov
             levels={d: words[v.get()] for d, v in self.v_levels.items()
                     if words[v.get()] != self.base["levels"][d]},
             talk=changed(talk[self.v_talk.get()], "talk"),
-            pause=changed(pause[self.v_pause.get()], "pause"), tell=tell,
+            pause=changed(pause[self.v_pause.get()], "pause"),
+            pace=changed(pace[self.v_pace.get()], "pace"), tell=tell,
             direct=bool(self.v_direct.get()), debrief=bool(self.v_debrief.get()),
             spectate=bool(self.v_spectate.get()), uncertain_ticks=bool(self.v_ticks.get()),
             load_last_save=bool(self.v_load.get()))

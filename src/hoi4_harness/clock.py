@@ -1308,6 +1308,8 @@ class ClockTool:
     def _speed(self, speed) -> tuple[bool, str]:
         if not isinstance(speed, int) or isinstance(speed, bool) or speed not in SPEEDS:
             return False, "set_speed takes speed: 1 (slowest) to 5"
+        from .pacer import asked
+
         self.folder.mkdir(parents=True, exist_ok=True)
         with _DirLock(self.folder / "lock"):
             path = self.folder / "state.json"
@@ -1322,9 +1324,11 @@ class ClockTool:
                 shared["speed"] = speed
                 _write_whole(path, shared)
                 if shared.get("slowed") or shared.get("mode") == SLOW:
+                    asked(self.folder, speed)
                     return True, (f"The game speed will be {speed} once the orders being delivered "
                                   "are in (it runs at the slowest speed until then).")
             self.clock.set_speed(speed)
+            asked(self.folder, speed)           # the pacer's top speed from here (#1567)
         return True, f"The game speed is {speed}."
 
     def close(self) -> None:

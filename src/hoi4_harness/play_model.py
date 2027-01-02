@@ -28,6 +28,7 @@ TALK = (("quiet", "Quiet"), ("normal", "Normal"), ("chatty", "Chatty"))
 PAUSE = (("auto", "Never while you play"), ("off", "Never"),
          ("urgent", "Only for emergencies"), ("own", "Only emergencies of its own country"),
          ("all", "Whenever it is thinking"))
+PACE = (("auto", "Slow down when the AI players fall behind"), ("off", "Never"))
 #: control_profile's level names in a player's words
 LEVELS = {"ai": "Left to the game", "steer": "The AI player guides it",
           "decide": "The AI player decides", "command": "The AI player does it directly"}
@@ -47,7 +48,7 @@ def defaults() -> dict:
     return {"model": args.model, "chat_model": args.chat_model, "talk": args.talk,
             "debrief": args.debrief, "spectate": args.spectate, "vanilla": args.vanilla,
             "start": args.start or _session_start(), "levels": dict(profile.levels),
-            "pause": profile.pause}
+            "pause": profile.pause, "pace": profile.pace}
 
 
 def _session_start() -> str:
@@ -76,6 +77,7 @@ class Choices:
     levels: dict = field(default_factory=dict)      # only the areas changed from the default
     talk: str = ""
     pause: str = ""
+    pace: str = ""                  # only a game nobody plays is ever slowed (pacer.py)
     tell: dict = field(default_factory=dict)        # tag -> instruction
     direct: bool = True             # the command DLL
     debrief: bool = True
@@ -129,7 +131,8 @@ def argv(choices: Choices, base: dict | None = None) -> list[str]:
         out.append("--vanilla")
     for flag, value, key in (("--model", choices.model, "model"),
                              ("--chat-model", choices.chat_model, "chat_model"),
-                             ("--talk", choices.talk, "talk"), ("--pause", choices.pause, "pause")):
+                             ("--talk", choices.talk, "talk"), ("--pause", choices.pause, "pause"),
+                             ("--pace", choices.pace, "pace")):
         if value and value != base[key]:
             out += [flag, value]
     for role, model in sorted(choices.role_models.items()):
@@ -141,7 +144,8 @@ def argv(choices: Choices, base: dict | None = None) -> list[str]:
         spec = {**base["levels"], **changed}
         pairs = ",".join(f"{d}={lv}" for d, lv in spec.items())
         pause = f",pause={base['pause']}" if base["pause"] != "auto" else ""
-        out += ["--control", "commander," + pairs + pause]
+        pace = f",pace={base['pace']}" if base["pace"] != "auto" else ""
+        out += ["--control", "commander," + pairs + pause + pace]
     for tag in choices.ais:
         text = " ".join((choices.tell.get(tag) or "").split())
         if text:

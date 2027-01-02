@@ -496,6 +496,7 @@ class Session:
                  clock_hold: str = "pause", command_route: str | None = None,
                  continue_save: str | None = None, role_models: dict | None = None,
                  arm: str = "llm", control: str | None = None, pause: str | None = None,
+                 pace: str | None = None,
                  fresh_save: str | None = None, answer_ticks: str = "uncertain",
                  warmup: bool = False, debug_mode: bool = False):
         self.me, self.ais = (me.upper() if me else None), [t.upper() for t in ais]
@@ -550,6 +551,8 @@ class Session:
         #: The pause setting as play-ai resolved it (pausing.py, #854): what each responder is
         #: given; None (an older caller): ``clock_hold`` is passed as it is.
         self.pause = pause
+        #: The pace setting (pacer.py, #1567), handed to every responder; None: theirs (auto).
+        self.pace = pace
         #: Kinds carried through the command DLL (``baked --command-route``): production (#502),
         #: fronts (#530).
         self.command_route = command_route
@@ -779,6 +782,7 @@ class Session:
              "live_channel": bool(self.live_channel),
              # what `hoi4-harness clock` needs to reach this session's game (no key, no click)
              "clock_owner": self.clock_owner, "clock_hold": self.clock_hold, "pause": self.pause,
+             "pace": self.pace,
              "user_dir": str(self.user_dir),
              "command_dll": str(self._dll_known()) if self._dll_known() else None,
              "continue_save": self.continue_save,
@@ -1150,6 +1154,7 @@ class Session:
                     + (["--talk", self.talk] if self.talk != "normal" else [])
                     + ["--decide", decisions_text(self.decide)]
                     + ["--clock", self.clock_owner, "--clock-hold", self.pause or self.clock_hold]
+                    + (["--pace", self.pace] if self.pace else [])
                     + (["--command-dll", str(self.command_dll)] if self.command_dll else [])
                     + (["--command-route", self.command_route] if self.command_route else [])
                     + (["--fresh-save", self.fresh_save] if self.fresh_save else [])

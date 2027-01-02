@@ -352,6 +352,7 @@ def measure(rows: list[dict], usage: list[dict] | None = None, decisions: list[d
         "react_urgent_hours": _stats(per_wake["urgent"]), "react_other_hours": _stats(per_wake["other"]),
         "wakes_unanswered": per_wake["unanswered"], "reflex_wakes": per_wake["reflex"],
         "plan_wait_s": _stats([r["wait_s"] for r in decided if isinstance(r.get("wait_s"), (int, float))]),
+        "pace": _pace_lines(rows),
         "plan_stalls": sum(1 for r in rows if r.get("kind") == "plan_stall"),
         "urgent_turns": {"seconds": _stats([r.get("seconds") or 0.0 for r in urgent_turns]),
                          "timed_out": sum(1 for r in urgent_turns if r.get("timed_out"))},
@@ -369,6 +370,16 @@ def measure(rows: list[dict], usage: list[dict] | None = None, decisions: list[d
         "target": {"held_share": TARGET_HELD_SHARE, "hold_max_s": TARGET_HOLD_MAX_S,
                    "urgent_median_h": TARGET_URGENT_MEDIAN_H},
     }
+
+
+def _pace_lines(rows: list[dict]) -> list[str]:
+    """What the pace control did (#1567): its last totals in this country's timeline. Only the
+    responder that kept the speed has them."""
+    from . import pacer
+
+    last = next((r["total"] for r in reversed(rows)
+                 if r.get("kind") == "pace" and isinstance(r.get("total"), dict)), None)
+    return pacer.totals(last) if last else []
 
 
 def event_counts(decisions: list[dict]) -> dict:
@@ -456,6 +467,9 @@ def text(rep: dict[str, dict]) -> str:
                      + (f" = {100 * share:.1f}% of the wall time" if share is not None else "")
                      + f" (paused {m['paused_s'] / 60:.1f} min, slowed {m['slowed_s'] / 60:.1f} min); "
                      f"longest {m['longest_s']:g} s, {m['over_target']} over {TARGET_HOLD_MAX_S:g} s")
+        if m.get("pace"):
+            lines.append("  pace control:")
+            lines += [f"    {line}" for line in m["pace"]]
         if m["own_pauses"]["n"]:
             lines.append(_line("the model's own pauses (not counted)", m["own_pauses"]))
         if m["by_reason"]:
