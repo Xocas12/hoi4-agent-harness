@@ -640,6 +640,23 @@ measure; nothing here was timed beside a game.
   before a wing order (at once; ...)`, `save shared: ...`). Replaying the run's 68 requests
   under these rules gives 38 saves at 60 s and 45 at 20 s (an estimate: it takes the orders
   of one answer as posted within seconds, which is what the change is for).
+* A detector reads a save once (#1562, `readings.py`). The detectors compare two saves and
+  read their facts from both texts. The old text was the new one of the build before, and
+  what the readers keep per save is let go when the watch has read the new save, which is
+  before the tree compares the two: the first build from a new save read the save before
+  once more, with nothing of it at hand, and a build from the log read its one save twice.
+  Now what a detector read from a text (the air reserve and the idle wings, the outdated
+  lines, the spy, navy and DLC snapshots, the empty battle plans, the bomb stock) is kept
+  for the two texts a build compares, under what the text says (its length and hash, never
+  its place in memory), the country, the sides of a war and the index it was read with,
+  and handed out as a copy. After a save pass only the readings of the texts still read
+  stay (`hooks.settle_texts`): one save's, under 0.1 MB a country, and no text. Offline on
+  the eight saves of the war run's repeat (GER, three such processes at once): `alerts.run`
+  in the first build from a new save took 10.1 s before and 2.1 s after (medians of seven),
+  in a build from the log 0.40 and 0.03 s, and the watch's whole pass after a new save
+  18 to 23 s before and 12 to 14 s after. Every alert of every build is the one the code
+  gave before, also across a skipped save and a load of an earlier one.
+  `HOI4_DETECTOR_READINGS=0` turns the keeping off.
 * The lines say where the time went. The build line ends with the seconds of each part (`log`,
   `own save`, `public read`, `public save`, `render`, `write`) and the log passes since the
   last line: how many, their seconds, the ticks whose pass was held back, the passes asked
