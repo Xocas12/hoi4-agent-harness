@@ -163,6 +163,25 @@ found by a later pass is told to the LLM then. A held wing gets no mission from 
 the LLM gives it one; `release` hands it back. Where air is not filtered a deploy is not
 followed: nothing could hold the wing.
 
+The list goes out in the order's own call, not at the responder's next pass (#1519): in the long
+rig run of 2027-01-01 (U1459R) two new wings came onto the list 39 and 40 seconds after their deploys,
+and one of them flew a mission of the game's AI in the save five game days later. Right after the post of a deploy or a split the list also names the
+eight wing ids above the highest one in the save the order was planned from (wing ids only grow, by
+one a wing, over all countries). They are entries of the list, not claims: the save that shows the
+new wing ends them, or two minutes without one. The DLL reads a wing's id and not its country, so
+another country's wing made in those seconds gets no orders of the game's AI until then. When the
+save shows the wing, the list that names it is sent before the answer goes back; the answer says so
+when it did not reach the game, and names a mission or a rebase the save already shows that the LLM
+did not order.
+
+### A wing with exiled pilots (#1520)
+
+The engine itself dissolves every wing of exiled pilots a host has when one of the governments in
+exile it hosts goes home, whichever country the pilots are from. Nothing is posted for it, so the
+filter cannot stop it. In game U1459R all 13 British wings with `government_in_exile_tag` went
+between 1942-04-17 and 04-22, when Lithuania's exile ended, and all 13 again before 05-10, when
+Poland's did; none went between the saves where no exile ended.
+
 ## Turning it on and off
 
 The `commander` preset holds air and navy by itself, each while its level is `command`
