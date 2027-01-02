@@ -12,6 +12,8 @@ def _undo(plan, before, after):
     book = anc.Standing()
     w = anc.world(before, "GER")
     book.claim(plan(w), w.hour)
+    for c in book.claims.values():
+        c.held = True                   # #1568: an undo is of an order once seen in force
     x = anc.world(after, "GER")
     x.hour = w.hour + 200
     due = book.review(x)

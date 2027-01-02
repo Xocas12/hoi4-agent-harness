@@ -1449,6 +1449,40 @@ NO_COMMAND = FLAG_STATE | FLAG_HOLD | FLAG_CALL_HOLD | FLAG_ODDS | FLAG_REACH | 
 UPKEEP = FLAG_HOLD | FLAG_CALL_HOLD | FLAG_AI_FILTER
 
 
+#: #1568: the most blob bytes a journal line carries (a long unit list is cut, and says so)
+JOURNAL_BLOB_BYTES = 512
+
+
+def journal_detail(recipe: Recipe) -> dict:
+    """#1568: what a post carried, for the session's command journal, so that a run's record
+    says which units and values each command named (U1459T could not tell whether FRA wing
+    705's interception came from the harness's own post: the journal kept only the name).
+    Factory mode: each field as ``{offset: value}`` (an array append as ``+offset``); else the
+    arguments and the blob in hex."""
+    out: dict = {"flags": recipe.flags}
+    if recipe.flags & FLAG_FACTORY:
+        fields: dict[str, list[int] | int] = {}
+        for at in range(0, len(recipe.blob) - _FIELD.size + 1, _FIELD.size):
+            off, op, value = _FIELD.unpack_from(recipe.blob, at)
+            if op in (OP_APPEND4, OP_APPEND8):
+                fields.setdefault(f"+{off:#x}", []).append(value)
+            elif op == OP_HIGH:
+                items = fields.get(f"+{off:#x}")
+                if isinstance(items, list) and items:
+                    items[-1] |= value << 32
+            else:
+                fields[f"{off:#x}"] = value
+        out["fields"] = fields
+        return out
+    out["args"] = ["user" if a is USER else f"blob@{a.offset}" if isinstance(a, Blob) else a
+                   for a in recipe.args]
+    if recipe.blob:
+        out["blob"] = recipe.blob[:JOURNAL_BLOB_BYTES].hex()
+        if len(recipe.blob) > JOURNAL_BLOB_BYTES:
+            out["blob_bytes"] = len(recipe.blob)
+    return out
+
+
 def changes(recipe: Recipe) -> bool:
     """Whether a post of ``recipe`` can change what a save shows of a country's own (#1455): any
     command but the clock's and the save itself, and none of the recipes that post no command."""
@@ -1542,7 +1576,7 @@ class CommandChannel:
             save_guard.posted()
         if gate is not None:
             try:
-                gate.record(seq, recipe.name)
+                gate.record(seq, recipe.name, journal_detail(recipe))
             except OSError:
                 pass
         return seq
