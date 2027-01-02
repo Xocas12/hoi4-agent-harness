@@ -51,6 +51,7 @@ installed mod's switch (``modgen.write_live_config``).
 
 from __future__ import annotations
 
+import functools
 import json
 import os
 import random
@@ -65,7 +66,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Protocol
 
-from . import modgen, varnodes
+from . import chanturn, modgen, varnodes
 from .modlines import MbLine, parse_mb
 from .varnodes import BEACON, CELL_NAMES, DISC, Cells, check_cells, classify_beacon, guard
 
@@ -287,11 +288,20 @@ class WinProcess:
     READ_ACCESS = 0x0010 | 0x0400
     PROCESS_ACCESS = READ_ACCESS | 0x0020 | 0x0008
     MEM_COMMIT, MEM_PRIVATE, PAGE_READWRITE, PAGE_GUARD = 0x1000, 0x20000, 0x04, 0x100
+    #: A read or a write of at most this many bytes keeps the interpreter (#1624). A post is
+    #: ten cells, each a 40-byte guard read, an 8-byte write and a read back: calls of a few
+    #: microseconds. Made the usual way each lets go of the interpreter, and a thread that
+    #: computes then keeps it until it is made to give it back, so the ten writes of one post
+    #: took over a second in 22% of the posts of the live run U1599A (0.02 s when the
+    #: process is quiet). A scan's reads are megabytes and still let go of it.
+    QUICK_BYTES = 4096
 
-    def __init__(self, pid: int, handle, kernel32, read_only: bool = False):
+    def __init__(self, pid: int, handle, kernel32, read_only: bool = False, quick=None):
         self.pid = pid
         self._h = handle
         self._k = kernel32
+        #: kernel32 bound so that a call keeps the interpreter (``open``); else the same as _k.
+        self._quick = quick if quick is not None else kernel32
         self.read_only = read_only
         self.image = self._image()
         self.create_time = self._create_time()
@@ -315,11 +325,18 @@ class WinProcess:
         k.GetProcessTimes.argtypes = (wintypes.HANDLE, *(ctypes.POINTER(wintypes.FILETIME),) * 4)
         k.CloseHandle.argtypes = (wintypes.HANDLE,)
         k.GetExitCodeProcess.argtypes = (wintypes.HANDLE, ctypes.POINTER(wintypes.DWORD))
+        quick = None
+        if ctypes.sizeof(ctypes.c_void_p) == 8:
+            # 64-bit Windows has one calling convention, so kernel32 can be called through
+            # PyDLL, whose calls do not let go of the interpreter (QUICK_BYTES, #1624)
+            quick = ctypes.PyDLL("kernel32", use_last_error=True)
+            quick.ReadProcessMemory.argtypes = k.ReadProcessMemory.argtypes
+            quick.WriteProcessMemory.argtypes = k.WriteProcessMemory.argtypes
         handle = k.OpenProcess(cls.READ_ACCESS if read_only else cls.PROCESS_ACCESS, False, int(pid))
         if not handle:
             raise ChannelError(f"OpenProcess({pid}) failed: error {ctypes.get_last_error()}")
         try:
-            return cls(int(pid), handle, k, read_only)
+            return cls(int(pid), handle, k, read_only, quick)
         except Exception:
             k.CloseHandle(handle)
             raise
@@ -371,7 +388,8 @@ class WinProcess:
 
         buf = ctypes.create_string_buffer(size)
         got = ctypes.c_size_t(0)
-        self._k.ReadProcessMemory(self._h, ctypes.c_void_p(address), buf, size, ctypes.byref(got))
+        k = self._quick if size <= self.QUICK_BYTES else self._k
+        k.ReadProcessMemory(self._h, ctypes.c_void_p(address), buf, size, ctypes.byref(got))
         return buf.raw[:got.value]
 
     def write(self, address: int, data: bytes) -> None:
@@ -380,8 +398,9 @@ class WinProcess:
         if self.read_only:
             raise ChannelError("this process handle was opened read-only")
         put = ctypes.c_size_t(0)
-        if not self._k.WriteProcessMemory(self._h, ctypes.c_void_p(address), data, len(data),
-                                          ctypes.byref(put)) or put.value != len(data):
+        k = self._quick if len(data) <= self.QUICK_BYTES else self._k
+        if not k.WriteProcessMemory(self._h, ctypes.c_void_p(address), data, len(data),
+                                    ctypes.byref(put)) or put.value != len(data):
             raise ChannelError(f"WriteProcessMemory at {address:#x} failed: error {ctypes.get_last_error()}")
 
     def alive(self) -> bool:
@@ -1037,6 +1056,30 @@ def _pct(values: list[float], q: float) -> float | None:
     return values[min(len(values) - 1, max(0, int(round(q * len(values))) - 1))]
 
 
+def _rows_in_one_write(method):
+    """The journal rows a channel's ``method`` notes go out in one write when it returns (#1624).
+
+    A post writes ten cells and each write has its row. Written one by one, every row made
+    the folder, opened the file, wrote and closed it: four more calls that let go of the
+    interpreter between two writes to the game, so a thread that computes stood between
+    them. Each row keeps its own time. A process killed between the writes and the row
+    write loses the rows of that one post, at most eleven. Only the rows of the thread that
+    posts are held back: the locator notes from a thread of its own, and writes at once."""
+    @functools.wraps(method)
+    def run(self, *args, **kw):
+        if self._batch is not None or self.journal is None:
+            return method(self, *args, **kw)
+        rows: list[str] = []
+        self._batch = (threading.get_ident(), rows)
+        try:
+            return method(self, *args, **kw)
+        finally:
+            self._batch = None
+            if rows:
+                self._write_rows(rows)
+    return run
+
+
 class MemChannel:
     """One harness country's mailbox in one running game.
 
@@ -1056,6 +1099,10 @@ class MemChannel:
                           "playset: modgen.write_playset_tags)")
         self._log = log
         self.journal = Path(run_dir) / "memchannel.jsonl" if run_dir else None
+        #: The rows held back for one write and the thread whose rows they are
+        #: (``_rows_in_one_write``), and whether the journal's folder has been made.
+        self._batch: tuple[int, list[str]] | None = None
+        self._journal_dir = False
         self.clock, self.sleep = clock, sleep
         self.locator = locator or Locator(mem, clock=clock, sleep=sleep, note=self._note, slots=[self.slot])
         self.rng = rng or random.Random()
@@ -1193,12 +1240,28 @@ class MemChannel:
         if self.journal is None:
             return
         row = {"t": round(self.clock(), 3), "kind": kind, "tag": self.tag, **fields}
-        try:
-            self.journal.parent.mkdir(parents=True, exist_ok=True)
-            with open(self.journal, "a", encoding="utf-8") as fh:
-                fh.write(json.dumps(row, default=str) + "\n")
-        except OSError:
-            pass
+        line = json.dumps(row, default=str) + "\n"
+        held = self._batch
+        if held is not None and held[0] == threading.get_ident():
+            held[1].append(line)
+            return
+        self._write_rows([line])
+
+    def _write_rows(self, rows: list[str]) -> None:
+        """Append ``rows`` to the journal in one write. The folder is made once, and again
+        when it has gone."""
+        for again in (False, True):
+            try:
+                if again or not self._journal_dir:
+                    self.journal.parent.mkdir(parents=True, exist_ok=True)
+                    self._journal_dir = True
+                with open(self.journal, "a", encoding="utf-8") as fh:
+                    fh.write("".join(rows))
+                return
+            except FileNotFoundError:
+                continue                    # the folder was removed: made again, once
+            except OSError:
+                return
 
     def _set(self, state: str, reason: str) -> None:
         if state != self.state or reason != self.reason:
@@ -1629,6 +1692,7 @@ class MemChannel:
 
     # --- posting -------------------------------------------------------------------------------------
 
+    @_rows_in_one_write
     def _begin(self, op: int, args: Sequence[int], echo: bool = False) -> str | None:
         """Write args, op, then seq = ack + 1 (each guarded and read back). None when posted."""
         for name in (OP, *ARGS):
@@ -1986,8 +2050,10 @@ class Session:
         #: One caller at a time: LiveLink's thread polls every 50 ms while the responder posts;
         #: the channels, the shared log follower and its fan-out queues are not thread-safe
         #: (a line read by one between the other's copy and clear was lost, 12-17 review). The
-        #: locate runs in the Locator's own thread, outside this lock.
-        self.lock = threading.RLock()
+        #: locate runs in the Locator's own thread, outside this lock. It has a line (#1624,
+        #: chanturn.py): a look somebody waits for goes ahead of the background posts and of
+        #: the orders that ask for it after the look began; orders keep the order they asked in.
+        self.lock = chanturn.TurnLock()
         self.fanout = _Fanout(log, tags)
         journal = self.run_dir / "memchannel.jsonl" if self.run_dir else None
 
@@ -2047,7 +2113,7 @@ class Session:
             close_process(self.mem)
 
     def poll(self) -> dict[str, str]:
-        with self.lock:
+        with chanturn.background(), self.lock:      # the poll waits for looks and orders
             out = {tag: ch.poll() for tag, ch in self.channels.items()}
             self.write_metrics()
             return out
@@ -2067,6 +2133,9 @@ class Session:
                 "locates": self.locator.locates, "cache_loads": self.locator.cache_loads,
                 "locate_reports": self.locator.reports,
                 "channels": {tag: ch.snapshot() for tag, ch in self.channels.items()}}
+        turns = getattr(getattr(self, "lock", None), "stats", None)
+        if turns is not None:
+            body["turns"] = turns()       # #1624: who had the channel, and how long each waited
         try:
             self.run_dir.mkdir(parents=True, exist_ok=True)
             tmp = self.run_dir / "memchannel-metrics.json.tmp"

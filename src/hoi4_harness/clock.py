@@ -42,6 +42,7 @@ old speed until the queued decision starts.
 
 from __future__ import annotations
 
+import contextlib
 import functools
 import json
 import os
@@ -710,9 +711,13 @@ class ClockHold:
         _write_whole(self._file(), {"pid": os.getpid(), "t": self._began, "phase": phase,
                                     "name": self.name, "max_s": self.max_s})
 
-    def _locked(self):
+    def _locked(self, wait_s: float | None = None):
+        """The folder's lock; ``wait_s``: how long to wait for it (the lock's own 10 s when
+        not given)."""
         self.folder.mkdir(parents=True, exist_ok=True)
-        return _DirLock(self.folder / "lock")
+        if wait_s is None:
+            return _DirLock(self.folder / "lock")
+        return _DirLock(self.folder / "lock", wait_s=wait_s)
 
     # --- the three steps ----------------------------------------------------------------------
 
@@ -1022,6 +1027,27 @@ PEEK_TURN_S = 6.0
 PEEK_SPEED = 3
 #: A hand-back whose command was not acknowledged is tried again this often, this far apart.
 PEEK_RETRIES, PEEK_RETRY_S = 5, 2.0
+#: How long a look waits to open its peek, for the hold folder's lock and for another look of
+#: its own country that is at the clock, before it goes on without one (#1624). The lock's own
+#: wait is 10 s, which is all the time a turn's looks have: in the live run U1599A a look
+#: waited those 10 s and was then answered in 1.1 s without the peek. A hold that begins keeps
+#: the lock for 0.9 to 1.9 s at the median and 3.5 to 4.1 s at the third quartile (the two runs
+#: before it and that one).
+PEEK_LOCK_WAIT_S = 3.0
+#: The same for ``keep``, which a look calls every tenth of a second while it waits.
+KEEP_LOCK_WAIT_S = 0.5
+
+
+@contextlib.contextmanager
+def _within(lock, seconds: float):
+    """``with _within(lock, s) as mine:`` holds ``lock`` when it can be had within ``s``
+    seconds (``mine`` is True), and nothing when it cannot (False)."""
+    mine = lock.acquire(timeout=max(0.001, seconds))
+    try:
+        yield mine
+    finally:
+        if mine:
+            lock.release()
 
 
 class ClockPeek(ClockHold):
@@ -1076,7 +1102,14 @@ class ClockPeek(ClockHold):
                     and any(o.get("phase") == "think" for o in self._others()))
 
     def open(self, why: str = "") -> bool:
-        with self._lock:
+        until = self._mono() + PEEK_LOCK_WAIT_S
+        with _within(self._lock, PEEK_LOCK_WAIT_S) as mine:
+            if not mine:
+                # another thread of this process is at the clock: a look that waits for the
+                # folder's lock, or a peek that is being handed back
+                self.refused = ("the clock was busy with another look of this country for "
+                                f"{PEEK_LOCK_WAIT_S:.0f} s")
+                return False
             self.refused = ""
             if self._open:
                 self._open += 1
@@ -1084,11 +1117,19 @@ class ClockPeek(ClockHold):
             if self._owed and not self._hand_back():
                 self.refused = "the clock an earlier look ran has not been handed back yet"
                 return False
+            # #1624: a peek is for a game that stands under a deciding hold. Whether a country
+            # is deciding is read from the hold files without the folder's lock, and with
+            # none deciding the look does not wait for that lock to learn that there is
+            # nothing to run (a hold that begins keeps it for seconds, a pacer for its read of
+            # the clock). A hold that begins in this moment pauses the game under the look
+            # as it would have an instant later.
+            if not any(o.get("phase") == "think" for o in self._others()):
+                return False
             if self.clock.why_not():
                 return False
             touched = False
             try:
-                with self._locked():
+                with self._locked(max(0.1, until - self._mono())):
                     if not self._held_by_us():
                         return False
                     left = self.left_s()
@@ -1145,11 +1186,11 @@ class ClockPeek(ClockHold):
         """Another decision began under the peek and paused the game again: run it on. Only for
         a hold that began after the peek opened, and once for each: a pause that is not such a
         hold's (a person's, the game's own menu) is left alone."""
-        with self._lock:
-            if not self._open:
+        with _within(self._lock, KEEP_LOCK_WAIT_S) as mine:
+            if not mine or not self._open:
                 return
             try:
-                with self._locked():
+                with self._locked(KEEP_LOCK_WAIT_S):        # a look waits on this (#1624)
                     shared = self._shared()
                     if not (shared.get("ours") and shared.get("mode") == PAUSE):
                         return

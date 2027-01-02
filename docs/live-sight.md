@@ -393,6 +393,51 @@ waits for a read in progress. Every wait is now bounded:
 When a peek is shut (its watchdog, or no game time left), a look no longer waits out
 `PEEK_WAIT_S` for the clock to move: it falls back at once.
 
+### Whose turn it is on the channel (#1624)
+
+A country has one mailbox and the game takes one post from it each game hour, so everything a
+responder sends stands in one line: the orders, the watch list's looks, the poll that follows
+the log, and the looks somebody waits for (the model's `look view=now`, the looks made for a
+turn). The line had no order. In the live run U1599A a look stood behind one to seven other
+posts of its own country, 3 to 10 s, and 47 of 75 turns had their looks cut at the 10 s cap.
+
+The line now has one (`chanturn.TurnLock`, which is `memchannel.Session.lock`):
+
+* A look somebody waits for goes ahead of every background post (the watch list, the poll, the
+  queue's probes and standing answers) and of every order that asks for the channel after the
+  look began. The questions of one look, and the looks of one turn, are answered back to back.
+* A look never goes ahead of an order that asked for the channel before the look began, and
+  orders are served in the order they asked. The live queue's own order is unchanged.
+* The front orders and urgent orders given before a look are the queue's next posts. The look
+  lets them be run first, for `world_sight.ORDERS_FIRST_S` from its beginning at the most.
+* An order given before a look that the game had not run when the look's first question was
+  answered is named in the answer (`orders_on_their_way`, right after `as_of`) and in the
+  turn's prompt, so the look is not read as what that order did. A look does go ahead of the
+  orders that wait deep in the queue: in U1599A 41 of 75 turns began their looks with orders
+  still waiting, in backlogs that took 30 to 120 s to go out.
+* A background post that has waited `chanturn.AGED_S` goes ahead of the orders, never of a
+  look.
+
+| constant | seconds | what it bounds |
+|---|---|---|
+| `chanturn.BACK_S` | 0.1 | how long the free turn is kept for the next question of the same look |
+| `chanturn.AGED_S` | 2 | how long a background post waits behind orders |
+| `world_sight.ORDERS_FIRST_S` | 2 | how long a look waits for earlier front and urgent orders to be run |
+| `clock.PEEK_LOCK_WAIT_S` | 3 | how long a look waits at the clock: for the hold folder's lock, or behind another look of its country |
+| `clock.KEEP_LOCK_WAIT_S` | 0.5 | the same for a peek's `keep` |
+
+A look's question and the read of its answer are one hold of the channel, and a look that could
+not have the channel says that ("the live channel was busy with another post for 4 s"). With no
+country deciding, a look takes no lock of the hold folder. The memory calls of a post that move
+a few bytes keep the interpreter (Windows), and a post's journal rows are one write. A look of
+2 s or more says in the log where its seconds went (`look now: where its ... s went:`), and so
+does a turn's `looks` line.
+
+`python scripts/look_counts.py <run folder>` counts a run's looks per seat: the model's looks
+over 10 s, the turns whose looks told the model that something could not be looked at, and how
+many of those were cut at the cap. U1599A: 15 looks over 10 s, 53 of 75 turns told of a miss
+(speak turns 21 of 25, chat turns 32 of 50), 47 cut.
+
 ### A look of the own country and the read of a new save (#949)
 
 The own country's screens come from the picture `world.WorldObserver` holds of the newest save.

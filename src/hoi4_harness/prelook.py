@@ -27,7 +27,7 @@ import threading
 import time
 from dataclasses import dataclass, field
 
-from . import city_names
+from . import chanturn, city_names, heavy
 
 #: Most states and countries one turn looks at before it starts (one post of 8 states, then
 #: one per country: about a quarter second each on the live channel).
@@ -36,6 +36,8 @@ MAX_COUNTRIES = 3
 #: The longest a turn waits for all its looks together (#614). Live looks take about a second;
 #: what is not answered by then is reported as not looked at, and the turn goes on.
 TURN_LOOKS_CAP_S = 10.0
+#: A turn whose looks took this long says in the log where their seconds went (#1624).
+SLOW_LOOKS_S = 2.0
 #: The looks a drafted line needs after the model answered (``check``) wait at most this long in
 #: all, per turn (#816): uncapped, one line's look could wait out a save read while the person
 #: waited for a reply the model had already written.
@@ -265,6 +267,14 @@ def country_line(row: dict) -> str:
     return "; ".join(bits)
 
 
+def _count(note) -> int:
+    """How many orders an ``orders_on_their_way`` note counts; 0 for none."""
+    try:
+        return int((note or {}).get("count") or 0)
+    except (AttributeError, TypeError, ValueError):
+        return 0
+
+
 @dataclass
 class Look:
     """One look of this turn: what it was, the answer's lines, and how long it took."""
@@ -300,12 +310,29 @@ class TurnLooks:
     memo: object = None
     #: Seconds ``check`` has spent looking this turn (CHECK_LOOKS_CAP_S in all, #816).
     check_spent: float = 0.0
+    #: The orders given before these looks that the game had not run when they were answered
+    #: (#1624, the ``orders_on_their_way`` of ``LiveSight.look``'s answer; the look that found
+    #: the most): nothing the looks show is what those orders do.
+    on_their_way: dict = field(default_factory=dict)
+    #: Where the looks' seconds went (#1624, world_sight.spent_parts), for the log.
+    where: dict = field(default_factory=dict)
 
     def _look(self, ident: str) -> dict:
-        """One look; under the clock hold's peek when the sight has one (#545)."""
-        if getattr(self.sight, "peek", None) is not None:
-            return self.sight.look(ident, fallback=self.fallback, peek=True)
-        return self.sight.look(ident, fallback=self.fallback)
+        """One look, as a look somebody waits for (#1624): under the clock hold's peek when
+        the sight has one (#545), and, like the model's own look (#1572), answered first:
+        until it is, three seconds at the most, no heavy job of this process is given its
+        turn and one that pauses stands still."""
+        waited_for = (getattr(self.sight, "peek", None) is not None
+                      or getattr(self.sight, "orders", None) is not None)
+        with heavy.urgent():
+            if waited_for:
+                out = self.sight.look(ident, fallback=self.fallback, peek=True)
+            else:
+                out = self.sight.look(ident, fallback=self.fallback)
+        note = out.get("orders_on_their_way") if isinstance(out, dict) else None
+        if isinstance(note, dict) and _count(note) > _count(self.on_their_way):
+            self.on_their_way = note
+        return out
 
     @property
     def seconds(self) -> float:
@@ -413,6 +440,16 @@ class TurnLooks:
         if live:
             self.looks.append(Look(tag, [country_line(row)], str(out.get("as_of") or "not live"), live, took))
             return
+        if out.get("exists") is False and out.get("live", True) is not False and "error" not in out:
+            # #1624: the game answered, and it has no such country now. That is what the game
+            # shows, with the answer's own as-of, and not a look that failed: filed as one, the
+            # turn was told it could not look, and what an older save said about the country
+            # was shown under the live answer's as-of.
+            line = f"{tag} does not exist in the game now"
+            last = out.get("last_word")
+            self.looks.append(Look(tag, [f"{line} ({last})" if last else line],
+                                   str(out.get("as_of") or "live"), True, took))
+            return
         why = str(out.get("why") or out.get("error") or out.get("note") or "no answer")
         self.misses.append(f"{tag}: {why}")
         line = saved_country_line(tag, out.get("screen"))
@@ -462,11 +499,17 @@ class TurnLooks:
         part = TurnLooks(self.sight, self.me, index=self.index, fallback=self.fallback,
                          states=dict(self.states), countries=dict(self.countries),
                          saved=dict(self.saved), memo=self.memo)
-        done, failed = threading.Event(), []
+        done, failed, where = threading.Event(), [], {}
 
         def run() -> None:
             try:
-                part._peeked(states, tags)
+                from . import world_sight
+
+                world_sight.count_into(where)
+                # #1624: on the channel these are one look somebody waits for, from here: they
+                # go ahead of the background posts and of the orders that ask after this
+                with chanturn.look():
+                    part._peeked(states, tags)
             except Exception as exc:  # noqa: BLE001 - raised again in the turn's thread
                 failed.append(exc)
             finally:
@@ -481,6 +524,10 @@ class TurnLooks:
         self.saved.update(part.saved)
         self.looks += list(part.looks)
         self.misses += list(part.misses)
+        if _count(part.on_their_way) > _count(self.on_their_way):
+            self.on_their_way = part.on_their_way
+        for key, seconds in dict(where).items():      # so far, for looks that were not back
+            self.where[key] = self.where.get(key, 0.0) + seconds
         if failed:
             raise failed[0]
         if answered:
@@ -556,6 +603,15 @@ class TurnLooks:
         for city, sids in self.cities.items():
             out += [f"- {city} is in state {sid}." for sid in sids
                     if sid in self.states or sid in self.saved]
+        if _count(self.on_their_way):
+            # #1624: a look goes ahead of the orders that wait in the live queue, so what it
+            # shows must not be read as what they did
+            names = [str(name) for name in self.on_their_way.get("orders") or ()]
+            more = _count(self.on_their_way) - len(names)
+            listed = ", ".join(names) + (f" and {more} more" if more > 0 and names else "")
+            out.append(f"- When this was looked at the game had not yet run {_count(self.on_their_way)} "
+                       f"order(s) of yours given before it{f' ({listed})' if listed else ''}: they "
+                       "wait for the live channel, and nothing above shows what they do.")
         if stale:
             # Rehearsal 9 (#545): a look that failed left only "no live answer", and the reply
             # was "I don't know" about a state the save of that month answered for.
@@ -573,8 +629,15 @@ class TurnLooks:
             return "looks: none (nothing named)"
         rows = [f"{look.what} ({'live' if look.live else 'not live: ' + look.as_of}, {look.seconds:.2f} s)"
                 for look in self.looks]
-        return f"looks ({self.seconds:.2f} s): " + "; ".join(rows) + \
+        line = f"looks ({self.seconds:.2f} s): " + "; ".join(rows) + \
             (f"; missed: {'; '.join(self.misses)}" if self.misses else "")
+        if _count(self.on_their_way):
+            line += f"; {_count(self.on_their_way)} earlier order(s) not yet run by the game"
+        if self.where and self.seconds >= SLOW_LOOKS_S:
+            from . import world_sight
+
+            line += f"; where the seconds went: {world_sight.where_words(self.where)}"
+        return line
 
     # -- a drafted line ---------------------------------------------------------------------------
 
