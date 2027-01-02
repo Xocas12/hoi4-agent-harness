@@ -201,11 +201,15 @@ def test_1084_the_route_posts_reads_back_and_steers():
     r, ch = route([save(), save(mission=4)], mod)
     got = r({"name": "wing_order", "arguments": {"action": "mission", "wing": 28,
                                                   "mission": "interception"}})
-    assert got.ok and "the next save shows it" in got.text and "air_mission" in got.text
+    # #1557: the answer does not wait for a save: the standing pass reads the order back from
+    # the next one, and the LLM hears of it again only when that save does not show the order
+    assert got.ok and "it is read back from the next save" in got.text and "air_mission" in got.text
     assert ch.recipes[0].ctor_rva == 0x19d8150
     assert mod == [{"name": "air_mission", "arguments": {
         "region": "7", "mission": "interception", "level": "more"}}]
     assert ("wing", 28, "mission") in r.book.claims
+    assert r.keep() == ["wing_order wing(s) [28] on interception: the save of 1941.6.1.12 shows it"]
+    assert r.take_news() == [] and r.keep() == []
 
 
 def test_1084_the_route_refuses_without_posting_and_stays_off_for_unproven_layouts():
@@ -258,14 +262,13 @@ def test_1084_a_standing_order_is_posted_again_once_per_cycle_and_dropped_after_
 
 def test_1084_keep_reposts_what_the_ai_undid():
     mod = []
-    r, ch = route([save(), save(mission=4)], mod, keep_every_s=0)
+    r, ch = route([save(), save(mission=4), save(mission=1)], mod, keep_every_s=0)
     r({"name": "wing_order", "arguments": {"action": "mission", "wing": 28,
                                             "mission": "interception"}})
+    assert len(r.keep()) == 1                      # read back: the save shows it, and it holds
     claim = r.book.claims[("wing", 28, "mission")]
+    assert claim.held
     claim.posted_hour -= 200
-    claim.held = True
-    texts = iter([save(mission=1)])
-    r._save = lambda channel: next(texts)          # noqa: SLF001
     lines = r.keep()
     assert lines and "posted again" in lines[0] and len(ch.recipes) == 2
 

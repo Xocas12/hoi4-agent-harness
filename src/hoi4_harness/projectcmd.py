@@ -893,7 +893,11 @@ class ProjectRoute(_Route):
             stamp = self.autosave.stat().st_mtime_ns
             if stamp == self._looked:
                 return None
-            text = self.autosave.read_text(encoding="utf-8", errors="replace")
+            from .adapters import savegame as sg
+
+            # the text every reader of this save shares, through a shared handle (#1553, #1554).
+            # No heavy turn: this runs under the route's lock, which an order waits for.
+            text = sg.opened_text(self.autosave)
         except OSError:
             return None
         if not text.startswith("HOI4txt") or not whole(text):

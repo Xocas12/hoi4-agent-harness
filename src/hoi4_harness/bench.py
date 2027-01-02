@@ -33,13 +33,14 @@ import hashlib
 import json
 import os
 import re
-import shutil
 import subprocess
 import sys
 import time
 from collections.abc import Callable
 from dataclasses import asdict, dataclass
 from pathlib import Path
+
+from .shared_read import copy_shared
 
 ARMS = ("ai", "model")
 #: The base profile's key for extra arms: ``{"bench_arms": {"model-nosupport": {"micro_support":
@@ -133,8 +134,10 @@ def score(path: Path, tag: str) -> dict:
 
 
 def _digest(path: Path) -> str:
+    from .shared_read import open_shared
+
     h = hashlib.sha256()
-    with open(path, "rb") as fh:
+    with open_shared(path) as fh:                # a save: never in the game's way (#1554)
         for block in iter(lambda: fh.read(1 << 20), b""):
             h.update(block)
     return h.hexdigest()
@@ -149,7 +152,7 @@ def pristine(scn: Scenario, save_dir: Path, runs_root: Path, log: Callable[[str]
     keep = Path(runs_root) / STARTS / scn.key / source.name
     if not keep.exists():
         keep.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copyfile(source, keep)
+        copy_shared(source, keep)
         log(f"bench {scn.key}: start save kept as {keep}")
     elif source.exists() and _digest(source) != _digest(keep):
         log(f"bench {scn.key}: {source.name} in the save folder has changed since the bench kept "
@@ -163,7 +166,7 @@ def prepare(scn: Scenario, save_dir: Path, clock: Callable[[], float] = time.tim
     the top of the Load list."""
     source = source or save_path(scn, save_dir)
     target = Path(save_dir) / f"BENCH_{scn.key}.hoi4"
-    shutil.copyfile(source, target)
+    copy_shared(source, target)
     now = clock()
     os.utime(target, (now, now))
     return target

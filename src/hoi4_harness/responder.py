@@ -235,6 +235,12 @@ TREE_WAIT_S = 3.0
 #: for one) goes on in its own thread: the tick's other work does not wait for it, and its
 #: alerts come with the tick that the end of the pass brings on.
 TREE_TICK_S = 1.0
+#: A tree pass that has been on its way this long is said in the log, and again each time this
+#: long has passed (#1526): the tick goes on without it, so nothing else would show that the
+#: tree's pages are that old until the pass ends, or that it never does.
+TREE_LONG_S = 60.0
+#: Seconds between two lines of what the heavy turns did (#1553), while any was taken.
+TURNS_SAID_S = 60.0
 #: Seconds between two ticks of ``baked --chat`` (it was a fixed 2 s sleep; an urgent wake runs
 #: the next one at once). The chat lines and the tree's pages are this fresh.
 TICK_S = 1.0
@@ -364,10 +370,12 @@ def _urgent(alerts) -> bool:
 class _TreePass:
     """One tree pass on its way (#1526): the lines it took, and how it ended."""
 
-    __slots__ = ("batch", "wanted", "asked", "began", "done", "found", "error", "left", "thread")
+    __slots__ = ("batch", "wanted", "asked", "began", "done", "found", "error", "left", "thread",
+                 "said")
 
     def __init__(self, batch: list[str], wanted: bool, asked: int, began: float):
         self.batch, self.wanted, self.asked, self.began = batch, wanted, asked, began
+        self.said = began                   # when the log last said it is still on its way
         self.done = threading.Event()
         self.found: list = []
         self.error: BaseException | None = None
@@ -2096,7 +2104,12 @@ class Responder:
         from . import airnavy_cmd
 
         route = airnavy_cmd.BOOKS.get(self.tag.upper())
-        if route is None or not getattr(getattr(route, "book", None), "claims", None):
+        if route is None:
+            return None
+        # #1557: an order waiting for its read-back and a deploy waiting for its wing (#1503)
+        # bring the pass on too, not only a claim
+        wants = getattr(route, "wants_pass", None)
+        if not (wants() if callable(wants) else getattr(getattr(route, "book", None), "claims", None)):
             return None
         last = getattr(self, "_standing_thread", None)
         if last is not None and last.is_alive():
@@ -5264,6 +5277,9 @@ class Responder:
         """Tell the tree the game's date (its pages are judged stale against it, #423), and log
         a build error once when it changes: GameSight kept them in ``tree_error``, read by
         nothing, so a tree that stopped building said nothing."""
+        # (through the class: the lines are said for whatever stands in for a responder)
+        Responder._tree_long(self)
+        Responder._turns_said(self)
         tree = getattr(self.sight, "tree", None) if self.sight is not None else None
         if tree is not None:
             try:
@@ -5455,6 +5471,46 @@ class Responder:
                 self._log(f"responder {self.tag}: world tree: the log pass failed after {took:.1f} s: "
                           f"{type(flight.error).__name__}: {flight.error}")
             self.kick.set()                         # its alerts, and the lines held back meanwhile
+
+    def _tree_long(self) -> None:
+        """Say when the pass on its way has been so for TREE_LONG_S, once each TREE_LONG_S
+        (#1526). The tick no longer stands still for a pass, so a pass that takes minutes, or
+        never ends, would leave the pages old and the log silent."""
+        cv = getattr(self, "_tree_cv", None)
+        if cv is None:
+            return
+        with cv:
+            flight, now = self._tree_flight, time.monotonic()
+            if flight is None or not flight.batch or now - flight.said < TREE_LONG_S:
+                return
+            flight.said = now
+            on, passed, waiting = now - flight.began, len(flight.batch), len(self._tree_lines)
+        self._log(f"responder {self.tag}: world tree: a log pass has been on its way for {on:.0f} s "
+                  f"({passed} lines in it, {waiting} more waiting for the next): the tree's pages "
+                  "are as old as that")
+
+    def _turns_said(self) -> None:
+        """#1553: what this process's heavy turns did, in the log. A wait that ended without
+        the turn is said when it happens (a read for an order that went ahead after its two
+        seconds, a job that kept the turn so long it is not waited for, a thread that ended
+        with it); the counts once each TURNS_SAID_S in which a job waited for another or
+        handed its turn on, so the next run shows how long the jobs waited for one another."""
+        from . import heavy
+
+        try:
+            for note in heavy.TURNS.notes():
+                self._log(f"responder {self.tag}: heavy turns: {note}")
+            now = time.monotonic()
+            if now - getattr(self, "_turns_at", 0.0) < TURNS_SAID_S:
+                return
+            self._turns_at = now
+            counts = heavy.TURNS.stats()
+            if any(counts.get(key) for key in ("waited", "handed", "ahead", "stuck", "dead")):
+                self._log(f"responder {self.tag}: {heavy.stats_line(counts)}")
+        except Exception as exc:  # noqa: BLE001 - lines for the log; the tick goes on
+            if not getattr(self, "_turns_failed", False):
+                self._turns_failed = True
+                self._log(f"responder {self.tag}: heavy turns: the log lines failed: {exc!r}")
 
     def _tree_standing(self) -> list:
         """The tree's alerts as they stand, for a tick whose pass is held back: the sight's own

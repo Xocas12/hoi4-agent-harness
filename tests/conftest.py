@@ -425,3 +425,15 @@ def _no_sight_reading_left_over():
     foe_sight.clear()
     yield
     foe_sight.clear()
+
+
+@pytest.fixture(autouse=True)
+def _heavy_turns_of_its_own():
+    """#1553: a process's heavy jobs take turns (heavy.py), and the turn is process-wide. Each
+    test has its own: a turn that a thread of an earlier test still holds, or a line it left,
+    never makes this test's jobs wait for it."""
+    from hoi4_harness import heavy
+
+    before, heavy.TURNS = heavy.TURNS, heavy.Turns()
+    yield
+    heavy.TURNS = before

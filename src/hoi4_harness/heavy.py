@@ -1,0 +1,308 @@
+"""One heavy job at a time in a process (#1553).
+
+A responder computes in several threads: the save watch's pass, the world tree's log pass,
+the pages' renders, the catch-up read, the desk's reads of a save for an order, the raid
+warning's read. Python lets one thread compute at a time whatever their number, so nothing is
+gained by running them at once, and one of them loses badly. A tree build reads and writes
+many small files. Each such call lets go of the interpreter, and to get it back the build
+stands in line behind every thread that is computing. Threads that only compute keep their
+place; the build gives its place up hundreds of times. Measured offline on a save of the war
+run's repeat (docs/world-file-design.md, section 8, has the table): a build's sections and
+pages take 5.5 and 9.9 s alone; beside three threads that compute without pause the build was
+not done after 75 s, and with turns it takes 7.1 and 14.6 s.
+
+So heavy work takes turns. ``with heavy.turn("the tree's log pass"):`` goes around work that
+computes for a second or more. One thread of the process has the turn. The others that ask
+wait in line, first come first served, with a read made for an order at the front
+(``first=True``). A long job calls ``heavy.pause()`` between its parts (a page, a detector):
+when somebody waits, the turn goes to the front of the line and the job joins the end. It does
+so at once for a read made for an order, and for any other job once it has had the turn for
+``SLICE_S``: a job of many short parts is then not the one that gives way every time, and
+beside jobs that ask again and again it keeps a share of the time that does not shrink with
+the number of its parts. Waiting for something that does not compute here, such as the save
+worker's answer, is ``with heavy.away():``, and the turn is handed on for as long as that
+takes.
+
+A turn is a courtesy between threads that would all compute anyway, so every wait ends
+(save_turn.py has the same rule between processes):
+
+* the holder's thread has ended without giving the turn back: it is passed over at the next
+  look, ``POLL_S`` later at the most;
+* the waiter has waited ``WAIT_S`` (a read for an order: ``FIRST_WAIT_S``): it goes ahead
+  beside the holder, and a note says so;
+* the holder has kept the turn for longer than ``HOLD_S`` without handing it on: it is stuck,
+  or far too slow to wait for, and nobody waits for it until it lets go.
+
+What takes no turn, and so never waits for one: a chat turn, the stop file, an order's post,
+the leases, the daily raid read, a clock hold's begin and end.
+
+``HOI4_HEAVY_TURNS=0`` turns the turns off: every job computes when it wants to, as before.
+"""
+
+from __future__ import annotations
+
+import contextlib
+import os
+import threading
+import time
+from collections import deque
+from collections.abc import Callable
+
+#: ``0`` here and no job waits for another.
+ENV = "HOI4_HEAVY_TURNS"
+#: The longest a job waits for its turn before it goes ahead beside the holder.
+WAIT_S = 20.0
+#: The same for a read made for an order, which also goes to the front of the line.
+FIRST_WAIT_S = 2.0
+#: A holder that has kept the turn this long without handing it on is not waited for.
+HOLD_S = 60.0
+#: A job hands its turn on at a pause once it has had it this long (at once to a read for an
+#: order). The longest an ordinary job waits behind a job that pauses is this and one part.
+SLICE_S = 1.0
+#: How often a waiter looks whether the holder's thread is still there.
+POLL_S = 0.25
+#: A wait shorter than this is not counted as one.
+COUNTED_S = 0.05
+
+
+def enabled() -> bool:
+    return (os.environ.get(ENV) or "").strip() != "0"
+
+
+class Turn:
+    """What a job got when it asked: the turn (``held``), or leave to go ahead without it
+    (``how`` says why). ``waited``: the seconds it stood in line."""
+
+    __slots__ = ("what", "held", "waited", "how")
+
+    def __init__(self, what: str, held: bool, waited: float = 0.0, how: str = ""):
+        self.what, self.held, self.waited, self.how = what, held, waited, how
+
+
+class _Ask:
+    """One job in the line."""
+
+    __slots__ = ("thread", "what", "first", "since")
+
+    def __init__(self, thread: threading.Thread, what: str, first: bool, since: float):
+        self.thread, self.what, self.first, self.since = thread, what, first, since
+
+
+_OFF = Turn("", False, 0.0, "turns are off")
+
+
+class Turns:
+    """The turn of one process, and the line for it."""
+
+    def __init__(self, clock: Callable[[], float] = time.monotonic):
+        self._clock = clock
+        self._cv = threading.Condition()
+        self._holder: threading.Thread | None = None
+        self._what = ""
+        self._since = 0.0                   # when the holder took the turn, or last kept it
+        self._took = 0.0                    # when the holder took the turn (its slice's start)
+        self._depth = 0                     # a holder that asks again inside its turn has it
+        self._line: list[_Ask] = []
+        self._notes: deque[str] = deque(maxlen=40)
+        #: Since the last ``stats``: turns taken, those that waited and their seconds, the
+        #: longest wait, turns handed on at a pause, jobs that went ahead without the turn,
+        #: holders passed over (thread ended) and not waited for (over HOLD_S).
+        self.count = self._zero()
+
+    @staticmethod
+    def _zero() -> dict:
+        return {"taken": 0, "waited": 0, "waited_s": 0.0, "longest_s": 0.0, "handed": 0,
+                "ahead": 0, "dead": 0, "stuck": 0}
+
+    # -- the line (all under the condition) ------------------------------------------------------
+
+    def _clear_dead(self) -> None:
+        holder = self._holder
+        if holder is not None and not holder.is_alive():
+            self._notes.append(f"{self._what}: its thread ended with the turn, which is passed on")
+            self.count["dead"] += 1
+            self._holder, self._depth = None, 0
+        while self._line and not self._line[0].thread.is_alive():
+            self._line.pop(0)
+
+    def _join(self, what: str, first: bool) -> _Ask:
+        ask = _Ask(threading.current_thread(), what, first, self._clock())
+        if first:
+            # in front of every job that is not for an order, behind the ones that are
+            at = next((i for i, other in enumerate(self._line) if not other.first), len(self._line))
+            self._line.insert(at, ask)
+        else:
+            self._line.append(ask)
+        return ask
+
+    def _wait(self, ask: _Ask, bound: float) -> tuple[bool, float, str]:
+        """``ask`` stands in line until the turn is its own or a wait's end has come:
+        ``(has the turn, seconds waited, why not)``."""
+        clock, got = self._clock, False
+        try:
+            while True:
+                self._clear_dead()
+                if self._holder is None and self._line and self._line[0] is ask:
+                    self._line.pop(0)
+                    self._holder, self._what, self._since, self._depth = ask.thread, ask.what, clock(), 1
+                    self._took = self._since
+                    got = True
+                    waited = self._since - ask.since
+                    self.count["taken"] += 1
+                    if waited >= COUNTED_S:
+                        self.count["waited"] += 1
+                        self.count["waited_s"] += waited
+                        self.count["longest_s"] = max(self.count["longest_s"], waited)
+                    return True, waited, ""
+                now = clock()
+                waited = now - ask.since
+                if self._holder is not None and now - self._since > HOLD_S:
+                    self.count["stuck"] += 1
+                    return False, waited, (f"{self._what} has kept the turn for "
+                                           f"{now - self._since:.0f} s and is not waited for")
+                if waited >= bound:
+                    self.count["ahead"] += 1
+                    held = (f"{self._what} (its turn for {now - self._since:.1f} s)"
+                            if self._holder is not None else "the jobs in front of it")
+                    return False, waited, f"went ahead after {waited:.1f} s beside {held}"
+                self._cv.wait(min(POLL_S, max(0.001, bound - waited)))
+        finally:
+            if not got:
+                with contextlib.suppress(ValueError):
+                    self._line.remove(ask)
+                self._cv.notify_all()       # whoever stood behind it may be first now
+
+    # -- asking ----------------------------------------------------------------------------------
+
+    def take(self, what: str, *, first: bool = False, wait_s: float | None = None) -> Turn:
+        """The turn for ``what``, waited for in line; a ``Turn`` that is not ``held`` when the
+        wait ended another way. A holder that asks again has it already."""
+        me = threading.current_thread()
+        bound = (FIRST_WAIT_S if first else WAIT_S) if wait_s is None else wait_s
+        with self._cv:
+            if self._holder is me:
+                self._depth += 1
+                return Turn(what, True)
+            got, waited, why = self._wait(self._join(what, first), bound)
+            if not got:
+                self._notes.append(f"{what}: {why}")
+            return Turn(what, got, waited, why)
+
+    def give(self, turn: Turn) -> None:
+        """Give ``turn`` back. Nothing for one that was not held, or was lost at a pause."""
+        if not turn.held:
+            return
+        with self._cv:
+            if self._holder is not threading.current_thread():
+                return
+            self._depth -= 1
+            if self._depth <= 0:
+                self._holder, self._depth = None, 0
+                self._cv.notify_all()
+
+    @contextlib.contextmanager
+    def turn(self, what: str, *, first: bool = False, wait_s: float | None = None):
+        got = self.take(what, first=first, wait_s=wait_s)
+        try:
+            yield got
+        finally:
+            self.give(got)
+
+    def _again(self, what: str, depth: int) -> float:
+        """Under the condition, the turn just let go: back in line for it, at the end."""
+        got, waited, why = self._wait(self._join(what, False), WAIT_S)
+        if got:
+            self._depth = depth
+        else:
+            self._notes.append(f"{what}: {why}")
+        return waited
+
+    def pause(self) -> float:
+        """Between two parts of a job: when somebody waits, the turn is handed on and waited for
+        again, at the end of the line: at once when a read for an order waits, else once the
+        job has had the turn for SLICE_S. The seconds that took; 0 with nobody waiting, inside
+        the slice, and for a thread that has no turn."""
+        with self._cv:
+            if self._holder is not threading.current_thread():
+                return 0.0
+            self._clear_dead()
+            now = self._clock()
+            if not self._line:
+                self._since = now                   # at work, and nobody is kept waiting
+                return 0.0
+            if not self._line[0].first and now - self._took < SLICE_S:
+                return 0.0                          # its slice is not over: the others wait for that
+            what, depth = self._what, self._depth
+            self._holder, self._depth = None, 0
+            self.count["handed"] += 1
+            self._cv.notify_all()
+            return self._again(what, depth)
+
+    @contextlib.contextmanager
+    def away(self):
+        """Around a wait for something that does not compute here (another process's answer):
+        the turn is handed on for its length and taken again after it."""
+        with self._cv:
+            mine = self._holder is threading.current_thread()
+            if mine:
+                what, depth = self._what, self._depth
+                self._holder, self._depth = None, 0
+                self._cv.notify_all()
+        try:
+            yield
+        finally:
+            if mine:
+                with self._cv:
+                    self._again(what, depth)
+
+    # -- what the log is told --------------------------------------------------------------------
+
+    def holder(self) -> str:
+        """What has the turn now; '' when nothing has."""
+        with self._cv:
+            return self._what if self._holder is not None else ""
+
+    def notes(self) -> list[str]:
+        """The waits that ended another way since the last call, oldest first."""
+        with self._cv:
+            out = list(self._notes)
+            self._notes.clear()
+        return out
+
+    def stats(self) -> dict:
+        """The counts since the last call, which start again."""
+        with self._cv:
+            out, self.count = self.count, self._zero()
+        return out
+
+
+#: The process's turns.
+TURNS = Turns()
+
+
+def turn(what: str, *, first: bool = False, wait_s: float | None = None):
+    """``with heavy.turn(what):`` around heavy work. ``first``: a read made for an order."""
+    if not enabled():
+        return contextlib.nullcontext(_OFF)
+    return TURNS.turn(what, first=first, wait_s=wait_s)
+
+
+def pause() -> float:
+    """Between two parts of a heavy job (``Turns.pause``)."""
+    return TURNS.pause() if enabled() else 0.0
+
+
+def away():
+    """Around a wait that computes nothing here (``Turns.away``)."""
+    return TURNS.away() if enabled() else contextlib.nullcontext()
+
+
+def stats_line(stats: dict | None = None) -> str:
+    """One line for the log from ``Turns.stats``; '' when no turn was taken."""
+    got = TURNS.stats() if stats is None else stats
+    if not got.get("taken") and not got.get("ahead") and not got.get("stuck"):
+        return ""
+    return (f"heavy turns since the last line: {got['taken']} taken, {got['waited']} of them "
+            f"waited {got['waited_s']:.1f} s in all (longest {got['longest_s']:.1f} s), "
+            f"{got['handed']} handed on between parts, {got['ahead'] + got['stuck']} jobs went "
+            f"ahead without one, {got['dead']} ended threads passed over")

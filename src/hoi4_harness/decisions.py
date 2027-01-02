@@ -476,10 +476,10 @@ def save_focus(path: Path, tag: str) -> FocusPicture | None:
     read or has no block for the country. A country with no ``focus`` block has completed
     none and runs none."""
     from . import industry_save as isave
-    from .adapters.savegame import save_date
+    from .adapters.savegame import opened_text, save_date
 
     try:
-        text = Path(path).read_text(encoding="utf-8", errors="replace")
+        text = opened_text(Path(path))     # a shared handle (#1554), the text the readers share
     except OSError:
         return None
     if not text.startswith("HOI4txt"):

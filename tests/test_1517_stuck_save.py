@@ -68,6 +68,10 @@ class SlowReads:
 
 
 def test_1517_a_catch_up_read_reaches_the_build_while_newer_saves_keep_landing(game, monkeypatch):
+    # #1553: a log pass and a catch-up read take turns now, so the one is not under way inside
+    # the other. It still can be when a wait for the turn ends without it (heavy.WAIT_S), and
+    # that is the shape this test makes: the turns are off for it.
+    monkeypatch.setenv("HOI4_HEAVY_TURNS", "0")
     sight, observer, own = wired(game)
     sight.watch = SimpleNamespace(reading=("elsewhere", 0.0, 0))    # the watch inside a pass
     slow = SlowReads(monkeypatch)

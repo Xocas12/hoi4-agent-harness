@@ -14,6 +14,7 @@ import shutil
 from pathlib import Path
 
 from hoi4_harness.game_calendar import day_number, days_between, iso
+from hoi4_harness.shared_read import read_shared
 
 FOLDER = "saves"
 EVERY_DAYS = 30
@@ -73,7 +74,7 @@ class Snapshots:
         if stamp is None or not still or stamp == self._done:
             return
         try:
-            data = self.autosave.read_bytes()
+            data = read_shared(self.autosave)    # never in the game's way (#1554)
             if self._stamp() != stamp or len(data) != stamp[0] or not whole(data):
                 raise ValueError("the copy does not read to its end")
             found = _DATE.search(data[:4000])

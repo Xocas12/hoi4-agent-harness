@@ -540,7 +540,8 @@ def command_route(channel, *, allow_static: bool = False, wait_s: float = ACK_S,
         saved = save_guard.guarded(
             lambda: resolve().post(cmdchannel.recipe_for(SAVE_COMMAND, layouts=layouts,
                                                          allow_static=allow_static, flag=1)),
-            autosave=(Path(saves) / "autosave.hoi4") if saves is not None else None, wait=False)
+            autosave=(Path(saves) / "autosave.hoi4") if saves is not None else None, wait=False,
+            why="the front micro's read of its units")
         if saved.ack is None:
             raise ValueError(saved.why or "the save request was not posted")
         return 0 if isinstance(saved.ack, save_guard.Shared) else saved.ack

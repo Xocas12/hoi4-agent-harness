@@ -335,6 +335,44 @@ def test_1526_a_pass_long_on_its_way_is_not_waited_for_by_the_ticks_own_prompt(t
     assert sight.batches() == [["line 0"]] and r._tree_lines == ["line 1"]
 
 
+# --- a pass that takes minutes, or never ends --------------------------------------------------------
+
+
+def test_1526_a_pass_long_on_its_way_is_said_in_the_log_once_a_minute(tmp_path, monkeypatch):
+    """The tick goes on without the pass, so nothing else says that the pages are a minute old,
+    or ten: the log does, each minute the pass is still on its way."""
+    assert getattr(responder_mod, "TREE_LONG_S", None) == 60.0
+    said: list[str] = []
+    w, r, news, sight = world(tmp_path, monkeypatch, log=said.append)
+
+    def lines() -> list[str]:
+        return [line for line in said if "a log pass has been on its way for" in line]
+
+    try:
+        tick(r, news, "line 0")
+        tick(r, news, "line 1", "line 2")
+        assert lines() == []                             # a second or two: nothing to say
+        flight = r._tree_flight
+        flight.began -= 61.0                             # as if it had begun a minute ago
+        flight.said -= 61.0
+        tick(r, news)
+        assert len(lines()) == 1
+        assert "(1 lines in it, 2 more waiting for the next)" in lines()[0]
+        assert "the tree's pages are as old as that" in lines()[0]
+        tick(r, news)
+        tick(r, news)
+        assert len(lines()) == 1                         # once a minute, not once a tick
+        flight.said -= 61.0                              # another minute on
+        tick(r, news)
+        assert len(lines()) == 2
+        sight.let_go()                                   # the pass ends
+        tick(r, news)
+        assert len(lines()) == 2                         # and there is nothing more to say
+    finally:
+        sight.let_go()
+        r.close()
+
+
 # --- a pass that fails -------------------------------------------------------------------------------
 
 

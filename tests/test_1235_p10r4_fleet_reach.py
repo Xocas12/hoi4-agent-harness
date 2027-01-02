@@ -63,13 +63,16 @@ def test_1235_set_and_add_regions_warn_with_the_regions_named_and_still_post():
 
 
 def test_1235_after_the_save_the_region_out_of_reach_is_named():
-    from hoi4_harness.deskcmd import AirNavyRoute
+    from test_1084_airnavy_route import route
 
     text = (FIX / "FAIL_add_region_fleet2.txt").read_text(encoding="utf-8")
-    route = AirNavyRoute.__new__(AirNavyRoute)
-    route.tag = "GER"
-    route._save = lambda channel: text
+    r, _ch = route([text], [])
     plan = anc.Plan("CNavalMissionAddRegionCommand", {"tf_id": 5950, "region": 174}, "x",
                     "task_force", (590,), ("has_region", 174))
-    said = route._after(None, plan)
-    assert said.startswith("the next save shows it") and "region(s) 174, 206 are out of reach" in said
+    # #1557: the order's answer does not wait for the save. The standing pass reads the order
+    # back from the next one, and what that save adds is told to the LLM (the route's news)
+    assert "it is read back from the next save" in r._after(None, plan, "fleet_order")  # noqa: SLF001
+    (said,) = r.keep()
+    assert said.startswith("fleet_order x: the save of ") and " shows it; " in said
+    assert "region(s) 174, 206 are out of reach" in said
+    assert r.take_news() == ["F" + said[1:]]

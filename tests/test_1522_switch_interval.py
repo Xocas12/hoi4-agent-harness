@@ -4,7 +4,9 @@ In the war run's repeat each responder burnt 3 to 4.5 cores in one Python proces
 got one core instead of two. ``clock.quick_threads`` had set 0.5 ms for the life of the process
 (#481, #567), and on Windows the interpreter waits for its lock in whole milliseconds: under
 1 ms the wait is 0, so every waiting thread spins. The rule now: 1 ms for the process, with
-Windows' 1 ms timer asked for, and 0.5 ms only while a hold is being placed or lifted.
+Windows' 1 ms timer asked for, and 0.5 ms only while a hold is being placed or lifted, for
+half a second at the most: the same calls also wait for a late ack (10 s) and try a refused
+release again (39 s in that run), and the spin must not be back for those seconds.
 
 The game is ``FakeGame`` of test_481_clock_hold (the DLL's side of the command channel)."""
 
@@ -12,19 +14,38 @@ from __future__ import annotations
 
 import sys
 import threading
+import time
 
 import pytest
 
 from hoi4_harness import clock
 from test_481_clock_hold import FakeGame, Timer, _baked_args, hold
 
+#: The longest one block keeps the short interval, as the module has it (read at import).
+REAL_MAX_S = getattr(clock, "PLACING_MAX_S", None)
+
 
 @pytest.fixture(autouse=True)
 def _interval_back(monkeypatch):
     was = sys.getswitchinterval()
     monkeypatch.setattr(clock, "_timer_asked", False, raising=False)    # no test asks this process's timer
+    # a block here is as long as the test takes: none is counted out by a slow runner
+    monkeypatch.setattr(clock, "PLACING_MAX_S", 600.0, raising=False)
     yield
     sys.setswitchinterval(was)
+
+
+def _until(cond, seconds: float) -> bool:
+    end = time.monotonic() + seconds
+    while time.monotonic() < end:
+        if cond():
+            return True
+        time.sleep(0.005)
+    return bool(cond())
+
+
+def _back() -> bool:
+    return sys.getswitchinterval() == pytest.approx(clock.SWITCH_S)
 
 
 def _watched(game: FakeGame) -> list[float]:
@@ -177,6 +198,71 @@ def test_1522_the_interval_is_back_when_a_hold_is_refused_raises_is_abandoned_or
     assert not stuck.holding and not late.paused
     assert seen and all(x == pytest.approx(clock.PLACING_S) for x in seen)
     assert sys.getswitchinterval() == pytest.approx(clock.SWITCH_S)
+
+
+def test_1522_a_block_keeps_the_short_interval_for_half_a_second_at_the_most(monkeypatch):
+    assert REAL_MAX_S == 0.5
+    monkeypatch.setattr(clock, "PLACING_MAX_S", 0.05, raising=False)
+    sys.setswitchinterval(clock.SWITCH_S)
+    with clock.placing():
+        assert sys.getswitchinterval() == pytest.approx(clock.PLACING_S)
+        assert _until(_back, 3.0), "still at the short interval, inside a block that waits"
+        with clock.placing():                           # a block that begins now has its own time
+            assert sys.getswitchinterval() == pytest.approx(clock.PLACING_S)
+        assert _back()
+    assert _back()                                      # its end does not count it out twice
+    with clock.placing():                               # and the count is whole for the next one
+        assert sys.getswitchinterval() == pytest.approx(clock.PLACING_S)
+    assert _back()
+
+
+def test_1522_a_hold_that_waits_inside_begin_does_not_keep_the_short_interval(tmp_path, monkeypatch):
+    """begin waits up to 10 s for a late ack and end tries a refused release again. Here begin
+    is held up where it reads the other holds, for as long as the interval stays short."""
+    monkeypatch.setattr(clock, "PLACING_MAX_S", 0.05, raising=False)
+    sys.setswitchinterval(clock.SWITCH_S)
+    game = FakeGame(paused=False, speed=4)
+    h = hold(game, tmp_path)
+    real, seen = h._others, []
+
+    def waits():
+        seen.append(sys.getswitchinterval())
+        seen.append(_until(_back, 3.0))
+        return real()
+
+    h._others = waits
+    assert h.begin("a decision") is True and game.paused
+    assert seen[0] == pytest.approx(clock.PLACING_S) and seen[1] is True, seen[:2]
+    assert _back()
+    del h._others
+    h.end()
+    assert not game.paused and _back()
+
+
+def test_1522_two_blocks_one_over_its_time_the_other_not_stay_short_until_the_second_is_out(
+        monkeypatch):
+    sys.setswitchinterval(clock.SWITCH_S)
+    inside, leave, out = threading.Event(), threading.Event(), threading.Event()
+
+    def other():
+        with clock.placing():                           # this one has all the time it wants
+            inside.set()
+            leave.wait(10)
+        out.set()
+
+    thread = threading.Thread(target=other, daemon=True)
+    thread.start()
+    assert inside.wait(10)
+    monkeypatch.setattr(clock, "PLACING_MAX_S", 0.05, raising=False)
+    with clock.placing() as block:
+        del block
+        time.sleep(0.3)                                 # this one is counted out meanwhile
+        assert sys.getswitchinterval() == pytest.approx(clock.PLACING_S)   # the other is inside
+    assert sys.getswitchinterval() == pytest.approx(clock.PLACING_S)
+    leave.set()
+    assert out.wait(10)
+    thread.join(10)
+    assert _back()
 
 
 def test_1522_every_responder_sets_the_interval_whoever_owns_the_clock(tmp_path, monkeypatch):

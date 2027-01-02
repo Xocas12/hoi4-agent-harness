@@ -68,7 +68,9 @@ def parse_country(text: str) -> dict:
 
 def parse_save(path: str | Path, tags: list[str]) -> dict:
     """The date and, for the LLM countries, what orders can change."""
-    raw = Path(path).read_bytes()
+    from hoi4_harness.shared_read import read_shared
+
+    raw = read_shared(Path(path))                # a save: never in the game's way (#1554)
     if Path(path).suffix == ".gz":
         raw = gzip.decompress(raw)
     text = raw.decode("utf-8", "replace").replace("\r\n", "\n")
