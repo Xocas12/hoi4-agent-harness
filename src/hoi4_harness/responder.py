@@ -52,7 +52,6 @@ home are the rig's (``-userdir`` and HOI4_HARNESS_HOME).
 from __future__ import annotations
 
 import contextlib
-import datetime as _dt
 import json
 import os
 import re
@@ -2267,15 +2266,16 @@ class Responder:
         run: the process was busy elsewhere)."""
         if not before or not after or after <= before:
             return ""
+        from . import game_calendar
+
         try:
-            first = _dt.date.fromisoformat(before) + _dt.timedelta(days=1)
-            last = _dt.date.fromisoformat(after) - _dt.timedelta(days=1)
-        except ValueError:
+            days = game_calendar.days_between(before, after) - 1
+        except (TypeError, ValueError):
             return ""
-        if last < first:
+        if days < 1:
             return ""
-        days = (last - first).days + 1
-        missed = first.isoformat() if days == 1 else f"{first.isoformat()} to {last.isoformat()}"
+        first, last = game_calendar.add_days(before, 1), game_calendar.add_days(after, -1)
+        missed = first if days == 1 else f"{first} to {last}"
         prev = getattr(self, "_raid_last", None)
         since = f"{began - prev[0]:.1f} s" if prev else "?"
         then = (f"it took {prev[1]:.1f} s, and the save read after it {prev[2]:.1f} s"
