@@ -138,7 +138,9 @@ def diff(a, b, where="", out=None, seen=None):
         if a != b:
             out.append(f"{where}: sets differ")
     elif dataclasses.is_dataclass(a) or hasattr(a, "__dict__"):
-        mine, theirs = vars(a), vars(b)
+        # (#1648: what an own world was read from goes with it: no part of the answer)
+        mine, theirs = ({name: value for name, value in vars(thing).items()
+                         if name not in ("_save_bytes", "_save_mark")} for thing in (a, b))
         if list(mine) != list(theirs):
             out.append(f"{where}: attributes differ")
         else:

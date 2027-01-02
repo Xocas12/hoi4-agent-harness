@@ -352,8 +352,14 @@ def written_text(path: Path) -> tuple[tuple, str]:
     why = cut_short(data)
     if why:
         raise SaveCutShort(path.name, why)
+    return (key[1], len(data)), written_of(key, data)
+
+
+def written_of(key: tuple, data: bytes) -> str:
+    """written_text's text of the file version ``key`` whose bytes are ``data``, whatever the
+    file holds by now."""
     text = _written(data) if data[:2] != b"PK" else None
-    return (key[1], len(data)), text if text is not None else _decoded(key, data)
+    return text if text is not None else text_of(key, data)
 
 
 def unix_text(text: str) -> str:
