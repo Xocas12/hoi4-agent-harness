@@ -1369,6 +1369,14 @@ class Standing:
                 self.ends["superseded"] += 1          # the LLM gave that field another value
             x = world.wings.get(ident) if world is not None and plan.kind == "wing" else None
             moving = x.transferring if x is not None else None
+            move = self.moves.get(ident) if plan.kind == "wing" else None
+            if moving is None and x is not None and move is not None and x.base != move[0] \
+                    and plan.check[0] in ("mission", "region"):
+                # #1606: U1599A's ENG 323 was rebased to base 13, and the save the region
+                # order was placed by did not show the transfer yet. The game took the region,
+                # the wing arrived and the arrival cleared it; only the mission, which waited,
+                # was posted again. The LLM's own rebase, not yet shown at its base, is waited for
+                moving = move[0]
             self.claims[key] = Claim(plan.kind, ident, plan.command, values, plan.check,
                                      plan.what, hour, undone=old.undone if old and
                                      old.check == plan.check else 0, after=mark,
@@ -1602,6 +1610,10 @@ class Standing:
                                   "; " + (busy or "its mission and region are yours to give"))
             moved: dict[tuple[str, int], int] = {}
             unseen: dict[tuple[str, str], list[str]] = {}   # not taken, one note per order
+            for ident, (base, _mark) in list(self.moves.items()):
+                x = w.wings.get(ident)
+                if x is None or (x.transferring is None and x.base == base):
+                    del self.moves[ident]   # #1606: arrived (or gone): the save alone says where
             for c in self.claims.values():
                 if judged(c) and shows(w, c.kind, c.id, c.check) is False:
                     moved[(c.kind, c.id)] = moved.get((c.kind, c.id), 0) + 1
@@ -1668,6 +1680,20 @@ class Standing:
                 if c.waiting is not None and x is not None:
                     if x.transferring is not None:
                         continue                # still on its way: the order waits
+                    if x.base == c.base and c.base != c.waiting and c.id in self.moves \
+                            and self.moves[c.id][0] == c.waiting:
+                        # #1606: the LLM's rebase is not under way in this save yet: the wing
+                        # is still where the order found it. It waits (NOT_SEEN_HOURS bounds it)
+                        since = c.since if c.since is not None else c.posted_hour
+                        if since is None or w.hour is None \
+                                or w.hour - since < NOT_SEEN_HOURS[c.kind]:
+                            continue
+                        del self.claims[key]            # the move never began: not taken
+                        self.ends["not_taken"] += 1
+                        unseen.setdefault((c.kind, c.what), []).append(
+                            f"wing {c.id} still at base {x.base}: its rebase to base "
+                            f"{c.waiting} never began")
+                        continue
                     if x.base != c.waiting:
                         # U1573A: ENG's 23 was sent to base 164 and arrived at base 13: only the
                         # ordered base is an arrival, anywhere else is the AI's move
