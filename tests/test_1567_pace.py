@@ -5,6 +5,7 @@ with a person in the game, never fighting a clock hold, and never waiting for a 
 from __future__ import annotations
 
 import json
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -16,6 +17,8 @@ from hoi4_harness.game_calendar import day_number
 from hoi4_harness.game_calendar import parse as parse_date
 from hoi4_harness.pacer import Controller, Pacer, Seat, predicted
 from test_481_clock_hold import FakeGame, Timer, _baked_args, channel
+
+ROOT = Path(__file__).resolve().parents[1]
 
 DAY0 = day_number("1942-01-01")
 
@@ -512,10 +515,23 @@ def test_1567_play_ai_and_the_window_hand_the_setting_on(tmp_path):
     c.pace = "off"
     line = play_model.argv(c, base)
     assert line[line.index("--pace") + 1] == "off"
-    assert set(dict(play_model.PACE)) == set(pacer.MODES)
     import inspect
 
     assert '"pace": self.pace' in inspect.getsource(play_session.Session)
+
+
+def test_1567_the_setup_window_has_no_pace_field():
+    """A game started from the setup window always has a player, so the setting would do nothing
+    there: no field, and a pace already saved in the choices is kept as it is."""
+    import inspect
+
+    from hoi4_harness import setup_gui
+
+    text = inspect.getsource(setup_gui)
+    assert "Speed when nobody plays" not in text and "v_pace" not in text
+    assert not hasattr(play_model, "PACE")
+    assert "setup window" not in (ROOT / "docs" / "control-levels.md").read_text(
+        encoding="utf-8").split("## Pace")[1].split("##")[0].replace("The setup window has no field", "")
 
 
 def test_1567_a_soak_keeps_its_speed_and_the_strict_one_runs_the_defaults(tmp_path):

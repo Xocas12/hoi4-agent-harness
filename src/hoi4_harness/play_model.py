@@ -28,7 +28,6 @@ TALK = (("quiet", "Quiet"), ("normal", "Normal"), ("chatty", "Chatty"))
 PAUSE = (("auto", "Never while you play"), ("off", "Never"),
          ("urgent", "Only for emergencies"), ("own", "Only emergencies of its own country"),
          ("all", "Whenever it is thinking"))
-PACE = (("auto", "Slow down when the AI players fall behind"), ("off", "Never"))
 #: control_profile's level names in a player's words
 LEVELS = {"ai": "Left to the game", "steer": "The AI player guides it",
           "decide": "The AI player decides", "command": "The AI player does it directly"}

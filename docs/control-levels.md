@@ -131,7 +131,8 @@ prints the same line for its own game.
 With nobody playing a country, `pace=auto` (the default) lowers the game speed while an LLM country
 is behind and raises it again once all keep up. Say it in the same places as `pause`: `--pace
 auto|off` on `play-ai` and `baked`, `pace=off` in `--control` or `HOI4_CONTROL`, `"pace": "off"` in
-the control file, "Speed when nobody plays" in the setup window. `off` never changes the speed.
+the control file. The setup window has no field for it, as a game started from it always has a
+player. `off` never changes the speed.
 With a person playing a country, or a clock a person owns, it does nothing whatever it says.
 
 | a country at war with something to decide | slows the game | lets it go faster |
