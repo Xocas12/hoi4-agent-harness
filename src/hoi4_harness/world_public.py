@@ -1538,19 +1538,11 @@ class WorldWatch:
                 decoded = self._decoded
             if decoded is not None and decoded[0] == data[0]:
                 return decoded[1]
-            from .adapters import saveindex
+            from . import readings
+            from .adapters import savegame
 
-            # A few megabytes at a time (#957): the same text as one decode of the whole save,
-            # with the interpreter lock let go between the pieces.
-            try:
-                text = "".join(piece.decode("utf-8") for piece in saveindex.pieces(data[1]))
-                # #637: the views and pages that scan this text look blocks and lines up in
-                # the index of the bytes it came from (one character per UTF-8 sequence, CRLF
-                # kept)
-                saveindex.adopt(text, data[1], crlf=False, multibyte=True)
-            except UnicodeDecodeError:
-                text = "".join(piece.decode("utf-8", errors="replace")
-                               for piece in saveindex.pieces(data[1]))
+            text = savegame.as_written(data[1])
+            readings.text_is(data[0], text)          # what the save worker read of it (#1591)
             with self._lock:
                 if self._data is not None and self._data[0] == data[0]:
                     self._decoded = (data[0], text)
@@ -1919,7 +1911,8 @@ class WorldWatch:
 
             # #930: parsed by the process's save worker when it has one (the bytes ride along
             # the same way); whatever it cannot do, an unreadable save included, is read here.
-            world = save_worker.public(path)
+            # #1591: with what the own half will be asked for, so that it can be read meanwhile.
+            world = save_worker.public(path, getattr(self._observer(), "wanted_now", None))
             if world is None:
                 _KEEP_BYTES.on = True
                 try:
@@ -1933,13 +1926,25 @@ class WorldWatch:
         # A save written during that parse: this one is not built (#637). The own half would be
         # read from the newer one anyway (the observer takes the newest), and the two halves of
         # one tree would differ. Once a pass: saves that keep coming must not starve it.
-        newer = None if superseded else self._superseding(mark, settle_seconds)
+        # #1591: with the session's one parse the own half is on its way already, of this very
+        # save. Nothing would differ, and a new start would throw half a read away: it is built,
+        # and the next pass takes the newer one.
+        shared = bool(world.__dict__.pop("_shared", False))
+        newer = None if superseded or shared else self._superseding(mark, settle_seconds)
         if newer is not None:
             lap("a save not built")
             return self._pass(*newer, settle_seconds, superseded=True, began=began, took=took)
         if self._older(path, mark, world):
             return False                        # the file was older than its head said
         lap("public")
+        from . import world as W
+
+        with W.pass_of(mark if shared else None, getattr(world, "date", None)):
+            return self._publish_pass(path, mark, world, began, took, lap)
+
+    def _publish_pass(self, path: Path, mark: tuple, world, began: float, took: dict[str, float],
+                      lap) -> bool:
+        """What follows the public parse in a pass (_pass_in_turn)."""
         # Read once: the public parse and the plugins' text share these bytes.
         data = world.__dict__.pop("_bytes", None)
         now = facts(world, self.names, self.start_owners)

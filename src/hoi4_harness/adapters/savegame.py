@@ -311,6 +311,21 @@ def text_of(key: tuple, data: bytes) -> str:
     return _decoded(key, data)
 
 
+def as_written(data: bytes) -> str:
+    """A save's bytes as text with the line ends the game wrote (read_text makes them LF): what
+    the views and the detectors read (world_public.WorldWatch.save_text)."""
+    # A few megabytes at a time (#957): the same text as one decode of the whole save, with the
+    # interpreter lock let go between the pieces.
+    try:
+        text = "".join(piece.decode("utf-8") for piece in saveindex.pieces(data))
+        # #637: the views and pages that scan this text look blocks and lines up in the index of
+        # the bytes it came from (one character per UTF-8 sequence, CRLF kept)
+        saveindex.adopt(text, data, crlf=False, multibyte=True)
+        return text
+    except UnicodeDecodeError:
+        return "".join(piece.decode("utf-8", errors="replace") for piece in saveindex.pieces(data))
+
+
 def unix_text(text: str) -> str:
     """``text`` with every CRLF made LF. When ``text`` is the copy of a save the plugin views
     decode (world_public.WorldWatch.save_text keeps the CRLFs the game writes) and this process

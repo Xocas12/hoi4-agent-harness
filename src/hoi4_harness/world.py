@@ -209,6 +209,23 @@ class Intel:
     assumed: bool = False
 
 
+#: Per thread, while the save watch's pass is of one version of the file whatever the file holds
+#: by now (#1591): ``mark`` is its ``(path, mtime, size)`` and ``date`` the save's.
+PASS = threading.local()
+
+
+@contextlib.contextmanager
+def pass_of(mark: tuple | None, date=None):
+    """This thread's reads of a save's own half are of the save ``mark`` names (None: no change)."""
+    before = (getattr(PASS, "mark", None), getattr(PASS, "date", None))
+    if mark is not None:
+        PASS.mark, PASS.date = mark, date
+    try:
+        yield
+    finally:
+        PASS.mark, PASS.date = before
+
+
 def _save_text(path) -> str:
     """The save's text from the read every reader of this save shares (savegame.read_text)."""
     return sg.read_text(Path(path))
@@ -2672,6 +2689,12 @@ class WorldObserver:
 
     def _refresh(self, state: GameState) -> World | None:
         self.me = self._me(state)
+        mark = getattr(PASS, "mark", None)
+        if mark is not None:
+            got = self._refresh_pass(state, mark)
+            if got is not None:
+                return got
+            PASS.mark = None            # not to be had any more: the newest save, as ever
         # Bounded by the game's date whenever it is known, 1936-01-01 included: live 11-28 a
         # campaign starting on that date read a 1940 save left in the folder by another run, and
         # its front history then refused every real save as older (front report "first look"
@@ -2700,20 +2723,10 @@ class WorldObserver:
             return self.world
         if key != self._key:
             try:
-                enemies = tuple(w.against for w in state.wars if getattr(w, "against", None))
-                before = faction_members(self.world)
                 # The parse, during which a look goes on from the picture held (look, #949) ...
-                world = self._read(path, enemies + tuple(self.others))
-                # ... and the moment the new one goes in: the world, the front history, the
-                # ledger and the key together, with no such look across it.
-                with self._swap():
-                    self.world = world
-                    if before is not None:
-                        self.faction_changes = faction_changes(before, faction_members(world))
-                    self.error = None
-                    self._record_fronts(world)
-                    self._publish_ledger(world)
-                    self._key = key
+                world = self._read(path, self._also(state))
+                # ... and the moment the new one goes in.
+                self._take_in(world, key)
             except OSError as exc:
                 # A save the game is still writing (a sharing lock on Windows): the next poll
                 # tries the same file again instead of waiting for the next save (#722).
@@ -2727,6 +2740,50 @@ class WorldObserver:
                 raise
             self._key = key
         return self.world
+
+    def wanted_now(self) -> tuple | None:
+        """What a read of a save begun now asks the save worker for (save_worker.own): the
+        country, the map, the countries read beside it, the names. None without ``state_now``
+        (the owner's reader of the game's state), or while no state names the country (#1591)."""
+        source = getattr(self, "state_now", None)
+        state = source() if source is not None else None
+        if state is None:
+            return None
+        return self._me(state), self.layer, self._also(state), self.names()
+
+    def _also(self, state: GameState) -> tuple[str, ...]:
+        return tuple(w.against for w in state.wars if getattr(w, "against", None)) + tuple(self.others)
+
+    def _refresh_pass(self, state: GameState, mark: tuple) -> World | None:
+        """``_refresh`` inside a pass that is of the save ``mark`` names (#1591): the own half the
+        save worker was asked for with the public one. None when it cannot be had."""
+        from . import save_worker
+
+        key = (mark[0], mark[1])
+        if key == self._key:
+            return self.world
+        held, day = iso_day(getattr(self.world, "date", None)), iso_day(getattr(PASS, "date", None))
+        if held and day and day < held:
+            return None                 # the reader is ahead already (#1517): as ever
+        world = save_worker.own(Path(mark[0]), self.me, layer=self.layer, also=self._also(state),
+                                division_names=self.names(), mark=mark)
+        if world is None:
+            return None
+        self._take_in(world, key)
+        return world
+
+    def _take_in(self, world: World, key: tuple) -> None:
+        """The moment a new picture goes in: the world, the front history, the ledger and the
+        key together, with no look from the picture held across it."""
+        before = faction_members(self.world)
+        with self._swap():
+            self.world = world
+            if before is not None:
+                self.faction_changes = faction_changes(before, faction_members(world))
+            self.error = None
+            self._record_fronts(world)
+            self._publish_ledger(world)
+            self._key = key
 
     def _read(self, path: Path, also: tuple[str, ...]) -> World:
         """read_world for this country: by the process's save worker when it has one (#930:

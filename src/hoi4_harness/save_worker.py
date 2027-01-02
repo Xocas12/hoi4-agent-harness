@@ -138,7 +138,7 @@ class _In(pickle.Unpickler):
 # --- the child --------------------------------------------------------------------------------------
 
 
-def _with_bytes(meta: dict, blobs: list, data, have, index) -> None:
+def _with_bytes(meta: dict, blobs: list, data, have, index, alone: bool = False) -> None:
     """Put the bytes an answer was parsed from, and the index of their braces, behind it, unless
     the asker holds that version of the file already."""
     from .adapters import savegame as sg
@@ -148,6 +148,11 @@ def _with_bytes(meta: dict, blobs: list, data, have, index) -> None:
     key = held[0] if held is not None and held[1] is data else None
     meta["key"], meta["data"], meta["index"] = key, False, False
     if data is None or (key is not None and key == have):
+        # #1591: the asker read the bytes itself to ask for both halves at once; the index is
+        # still made here and sent alone
+        if data is not None and alone and index is not None and (found := index()) is not None:
+            meta["index"] = True
+            blobs.append(pickle.dumps(saveindex.export(found), protocol=pickle.HIGHEST_PROTOCOL))
         return
     meta["data"] = True
     blobs.append(data)
@@ -207,11 +212,28 @@ def _op_own(state: dict, meta: dict, blobs: list):
     _Out(body, named).dump(world)
     out: dict = {}
     parts = [body.getvalue()]
-    _with_bytes(out, parts, held[1], meta.get("have"), lambda: saveindex.of(text[1]))
+    # by the bytes: an index of the text shares its arrays with the index of its bytes
+    _with_bytes(out, parts, held[1], meta.get("have"), lambda: saveindex.of(text[1]),
+                alone=bool(meta.get("index")))
     return out, parts
 
 
-_OPS = {"hello": _op_hello, "context": _op_context, "public": _op_public, "own": _op_own}
+def _op_readings(state: dict, meta: dict, blobs: list):
+    """#1591: what the detectors read from a save's text and the country's tag alone
+    (readings.of_text), of the save the last read left here. Nothing when that is another. The
+    text is the one they read, with the game's line ends (savegame.as_written)."""
+    from . import readings
+    from .adapters import savegame as sg
+
+    held = sg.held_bytes()
+    if held is None or held[0] != meta["key"] or held[1][:2] == b"PK":
+        return {"held": False}, []
+    return {"held": True}, [pickle.dumps(readings.of_text(sg.as_written(held[1]), meta["me"]),
+                                         protocol=pickle.HIGHEST_PROTOCOL)]
+
+
+_OPS = {"hello": _op_hello, "context": _op_context, "public": _op_public, "own": _op_own,
+        "readings": _op_readings}
 _PAIR = {"public": "own", "own": "public"}
 
 
@@ -281,6 +303,14 @@ def _serve(inp, out) -> None:
             return
         key = reply.get("key") if said == "ok" else None
         del reply, parts, blobs
+        if meta.get("last"):
+            # #1591: nothing else of this save is asked for here
+            answered.clear()
+            try:
+                _forget()
+            except Exception:  # noqa: BLE001
+                pass
+            continue
         if kind in _PAIR and key is not None:
             # A save is read twice, the public world and the own country, in either order. The
             # second read takes the bytes the first one left, and after it what the child held
@@ -555,6 +585,44 @@ class _Child:
                 pass
 
 
+class _Ahead:
+    """The own half of a save, asked of the child while the public half is on its way (#1591).
+
+    The answer is taken by the read that wants exactly this (``own``): the same version of the
+    save, country, neighbours, map and names. Any other read asks for itself, as before."""
+
+    def __init__(self, child: _Child, held: tuple, mark: tuple | None, wanted: tuple, path: str,
+                 now: bool = False):
+        self.child, self.held, self.mark, self.wanted = child, held, mark, wanted
+        self.now = now          # ``wanted`` is of this pass's beginning, not of the save before
+        self.began = time.perf_counter()
+        self.answered = self.began
+        self.answer = None
+        self.taken = False
+        me, layer, also, names = wanted
+
+        def run() -> None:
+            try:
+                self.answer = child.ask_own(layer, names, {
+                    "path": path, "me": me, "also": also, "have": held[0], "index": True})
+            except Exception as exc:  # noqa: BLE001 - the read that comes for it asks itself
+                child.error = f"{type(exc).__name__}: {exc}"
+            self.answered = time.perf_counter()
+
+        self.thread = threading.Thread(target=run, name="save-worker-own", daemon=True)
+        self.thread.start()
+
+
+#: #1591: the session's folder, where one public parse serves every responder (share); None
+#: where each makes its own.
+_SHARE: Path | None = None
+#: The child that parses the public half for the session, in the responder that does so.
+_HELPER: _Child | None = None
+_AHEAD: _Ahead | None = None
+#: What the last ``own`` was asked for: (me, layer, also, names).
+_WANTED: tuple | None = None
+SHARED = {"made": 0, "taken": 0, "alone": 0, "ahead": 0, "readings": 0}
+
 _ON = False
 _CHILD: _Child | None = None
 _GUARD = threading.Lock()
@@ -569,6 +637,14 @@ def enable(on: bool = True) -> None:
 
 def enabled() -> bool:
     return _ON and (os.environ.get(ENV) or "1").strip().lower() not in _OFF
+
+
+def share(folder) -> None:
+    """From here on the public half of a save is parsed once for the session whose folder this
+    is, and the own half at the same time (#1591). For a game where nobody plays, on a PC where
+    the responders read a save at once (cli._save_turn); None turns it off."""
+    global _SHARE
+    _SHARE = Path(folder) if folder else None
 
 
 def _child_for(path) -> _Child | None:
@@ -610,6 +686,8 @@ def _adopt(meta: dict, blobs: list, asked=None):
     held = asked if asked is not None and asked[0] == key else sg.held_bytes()
     if key is None or held is None or held[0] != key:
         raise LookupError("the bytes this answer was read from are not held here any more")
+    if meta.get("index"):
+        saveindex.install(held[1], pickle.loads(blobs[1]))
     return held[1]
 
 
@@ -625,12 +703,15 @@ def _note(child: _Child, kind: str, began: float, answered: float, meta: dict) -
                         "child_cpu": meta.get("cpu"), "take": round(time.perf_counter() - answered, 3)}
 
 
-def public(path):
+def public(path, wants=None):
     """``world_public.read(path)`` done by the child, with the save's bytes riding along as
     ``_bytes`` (as under world_public._KEEP_BYTES); None when the caller is to read itself."""
     child = _child_for(path)
     if child is None:
         return None
+    world = _public_shared(child, path, wants)
+    if world is not None:
+        return world
     from . import heavy
     from .adapters import savegame as sg
 
@@ -656,22 +737,154 @@ def public(path):
     return world
 
 
-def own(path, me: str, *, layer=None, also=(), division_names=None):
+def _public_shared(child: _Child, path, wants=None):
+    """``public`` with the session's one parse (#1591), the own half asked of the child at the
+    same time. ``wants`` says what that read will ask for, as of now (WorldObserver.wanted_now);
+    without it, what the last one asked for. The world has ``_shared`` set: its own half is of
+    this version of the save whatever the file holds by then. None when nothing is
+    shared, and for a save this cannot be done for; the caller then goes the way it always did."""
+    global _HELPER, _AHEAD
+    if _SHARE is None:
+        return None
+    wanted, now = None, False
+    if wants is not None:
+        try:
+            wanted = wants()
+            now = wanted is not None
+        except Exception:  # noqa: BLE001 - then what the last read asked for
+            wanted = None
+    wanted = wanted or _WANTED
+    if wanted is None:
+        return None
+    from . import heavy, shared_parse
+    from .adapters import savegame as sg
+
+    try:
+        stat = Path(path).stat()
+        with heavy.away():
+            held = sg._file_bytes(Path(path))
+        key, data = held
+        if (len(data) != key[2] or key[1] != stat.st_mtime_ns or not data.startswith(b"HOI4txt")
+                or sg.cut_short(data) is not None):
+            return None                 # refused, or still written: the usual read says which
+    except OSError:
+        return None
+    mark = (str(path), stat.st_mtime, stat.st_size)
+    began = time.perf_counter()
+    with _GUARD:
+        late = _AHEAD
+        if late is not None and late.thread.is_alive():
+            return None                 # the child is at another save still
+        _AHEAD = _Ahead(child, held, mark, wanted, str(path), now)
+        if _HELPER is None:
+            _HELPER = _Child()
+            atexit.register(close)
+        helper = _HELPER
+    spent: dict = {}
+
+    def make():
+        got = helper.ask("public", {"path": str(path), "have": key, "last": True})
+        if got is None or got[0].get("key") != key:
+            return None                 # no answer, or the file is another save by now
+        spent.update(got[0])
+        return got[1][0]
+
+    try:
+        with heavy.away():
+            found = shared_parse.take(_SHARE, key, make, ready=helper._alive())
+        world = shared_parse.world_of(found[0]) if found is not None else None
+    except Exception as exc:  # noqa: BLE001 - what cannot be shared is read as before
+        child.error, world = f"shared parse: {type(exc).__name__}: {exc}", None
+    if world is None:
+        SHARED["alone"] += 1
+        return None
+    SHARED[found[1]] += 1
+    world.__dict__["_bytes"], world.__dict__["_shared"] = data, True
+    _note(child, "public", began, time.perf_counter(),
+          {"took": spent.get("took", 0.0), "cpu": spent.get("cpu", 0.0)})
+    return world
+
+
+def _from_ahead(path, wanted: tuple, mark: tuple | None) -> _Ahead | None:
+    """The answer asked for ahead (_Ahead) when it is what this read wants: the save of the
+    pass under way (``mark``), or else the version that is on disk now.
+
+    The countries at war were those of the pass's beginning when it was asked (``now``): a war
+    that began or ended since is the next save's, as it is for a read under way. Asked with the
+    save before's, they must still be the same: in a world war they changed from save to save,
+    and each time the own half was parsed a second time."""
+    from .adapters import savegame as sg
+
+    with _GUARD:
+        ahead = _AHEAD
+        if ahead is None or ahead.taken:
+            return None
+        me, layer, also, names = ahead.wanted
+        if not (me == wanted[0] and layer is wanted[1] and names is wanted[3]
+                and (also == wanted[2] or (ahead.now and mark is not None))):
+            return None
+        if mark is not None:
+            if ahead.mark != mark:
+                return None
+        else:
+            try:
+                if sg._save_key(Path(path)) != ahead.held[0]:
+                    return None
+            except OSError:
+                return None
+        ahead.taken = True
+    return ahead
+
+
+def _send_for_readings(child: _Child, key: tuple, mark: tuple, me: str) -> None:
+    """Have the child read for the detectors what it can (_op_readings), while the pass goes on
+    with the header here. A detector that comes before the answer reads for itself."""
+    def run() -> None:
+        from . import readings
+
+        try:
+            got = child.ask("readings", {"key": key, "me": me, "last": True})
+            if got is not None and got[0].get("held"):
+                readings.take(mark, pickle.loads(got[1][0]))
+                SHARED["readings"] += 1
+        except Exception as exc:  # noqa: BLE001 - the detectors read for themselves
+            child.error = f"readings: {type(exc).__name__}: {exc}"
+
+    threading.Thread(target=run, name="save-worker-readings", daemon=True).start()
+
+
+def own(path, me: str, *, layer=None, also=(), division_names=None, mark=None):
     """``world.read_world(path, me, layer=..., also=..., division_names=...)`` done by the
-    child; None when the caller is to read itself."""
+    child; None when the caller is to read itself. ``mark``: the version of the file the pass
+    under way is of (``(path, mtime, size)``, #1591); the answer is that one or None."""
+    global _WANTED
     child = _child_for(path)
     if child is None:
         return None
     from . import heavy
     from .adapters import savegame as sg
 
-    held = sg.held_bytes()
-    began = time.perf_counter()
-    with heavy.away():                  # as in public (#1553)
-        answer = child.ask_own(layer, division_names,
-                               {"path": str(path), "me": me, "also": tuple(also),
-                                "have": held[0] if held else None})
-    answered = time.perf_counter()
+    wanted = (me, layer, tuple(also), division_names)
+    _WANTED = wanted
+    ahead = _from_ahead(path, wanted, mark)
+    if ahead is not None:
+        with heavy.away():
+            ahead.thread.join()
+        answer, held, began, answered = ahead.answer, ahead.held, ahead.began, ahead.answered
+        if answer is not None and answer[0].get("key") != held[0]:
+            answer = None               # the file was another save when the child opened it
+        ahead.answer = None
+    if ahead is None or (answer is None and mark is None):
+        if mark is not None:
+            return None
+        ahead = None
+        held = sg.held_bytes()
+        began = time.perf_counter()
+        with heavy.away():                  # as in public (#1553)
+            answer = child.ask_own(layer, division_names,
+                                   {"path": str(path), "me": me, "also": tuple(also),
+                                    "have": held[0] if held else None})
+        answered = time.perf_counter()
     if answer is None:
         _failed(child)
         return None
@@ -685,6 +898,10 @@ def own(path, me: str, *, layer=None, also=(), division_names=None):
     except Exception as exc:  # noqa: BLE001
         _failed(child, f"{type(exc).__name__}: {exc}")
         return None
+    if ahead is not None:
+        SHARED["ahead"] += 1
+        if mark is not None:
+            _send_for_readings(child, key, mark, me)
     _note(child, "own", began, answered, meta)
     return world
 
@@ -695,7 +912,7 @@ def stats() -> dict:
     answer of each kind (``_Child.last``), and its priority (``low``, ``hurried``)."""
     child = _CHILD
     out = {"on": enabled(), "starts": 0, "public": 0, "own": 0, "fallback": 0, "error": None,
-           "pid": None, "last": {}, "low": False, "hurried": 0}
+           "pid": None, "last": {}, "low": False, "hurried": 0, "shared": dict(SHARED)}
     if child is not None:
         out.update(child.counts)
         out["last"] = {kind: dict(row) for kind, row in child.last.items()}
@@ -708,12 +925,15 @@ def stats() -> dict:
 
 
 def close() -> None:
-    """End the child (its parent's exit does the same: its pipe closes)."""
-    global _CHILD
+    """End the child (its parent's exit does the same: its pipe closes), and the one that
+    parses for the session."""
+    global _CHILD, _HELPER, _AHEAD, _WANTED
     with _GUARD:
-        child, _CHILD = _CHILD, None
-    if child is not None:
-        child.close()
+        children = (_CHILD, _HELPER)
+        _CHILD = _HELPER = _AHEAD = _WANTED = None
+    for child in children:
+        if child is not None:
+            child.close()
 
 
 if __name__ == "__main__":
