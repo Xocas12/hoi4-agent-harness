@@ -619,6 +619,7 @@ class _Ahead:
 #: #1591: the session's folder, where one public parse serves every responder (share); None
 #: where each makes its own.
 _SHARE: Path | None = None
+_LOG = None
 #: The child that parses the public half for the session, in the responder that does so.
 _HELPER: _Child | None = None
 _AHEAD: _Ahead | None = None
@@ -645,12 +646,13 @@ def enabled() -> bool:
     return _ON and (os.environ.get(ENV) or "1").strip().lower() not in _OFF
 
 
-def share(folder) -> None:
+def share(folder, log=None) -> None:
     """From here on the public half of a save is parsed once for the session whose folder this
     is, and the own half at the same time (#1591). For a game where nobody plays, on a PC where
-    the responders read a save at once (cli._save_turn); None turns it off."""
-    global _SHARE
-    _SHARE = Path(folder) if folder else None
+    the responders read a save at once (cli._save_turn); None turns it off. ``log``: where a
+    save that was replaced before the worker opened it is said (own)."""
+    global _SHARE, _LOG
+    _SHARE, _LOG = (Path(folder), log) if folder else (None, None)
 
 
 def _child_for(path) -> _Child | None:
@@ -701,6 +703,17 @@ def _failed(child: _Child, why: str | None = None) -> None:
     child.counts["fallback"] += 1
     if why:
         child.error = why
+
+
+def _replaced(seconds: float) -> None:
+    """One line for the log: the worker opened the file after the game had written over it."""
+    if _LOG is None:
+        return
+    try:
+        _LOG("save worker: the game had written the next save over the file when the worker "
+             f"opened it (answered {seconds:.1f} s after it was asked): that answer is not used")
+    except Exception:  # noqa: BLE001 - a line for the log; the read goes on
+        pass
 
 
 def _note(child: _Child, kind: str, began: float, answered: float, meta: dict) -> None:
@@ -898,6 +911,7 @@ def own(path, me: str, *, layer=None, also=(), division_names=None, mark=None):
         answer, held, began, answered = ahead.answer, ahead.held, ahead.began, ahead.answered
         if answer is not None and answer[0].get("key") != held[0]:
             answer = None               # the file was another save when the child opened it
+            _replaced(answered - began)
         ahead.answer = None
     if ahead is None or (answer is None and mark is None):
         if mark is not None:

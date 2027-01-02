@@ -2053,8 +2053,10 @@ class WorldWatch:
             with self._lock:
                 decoded = self._decoded
             newest = sg.held_text()      # the own reader's text: it may be a save ahead
-            hooks.settle_texts(decoded[1] if decoded is not None else None,
-                               newest[1] if newest is not None else None)
+            ahead = newest[1] if newest is not None else None
+            # #1591: and the same save's text as the tree reads it, where a catch-up read was first
+            written = saveindex.sibling(ahead, crlf=False) if ahead is not None else None
+            hooks.settle_texts(decoded[1] if decoded is not None else None, ahead, written)
         except Exception:  # noqa: BLE001 - nothing of the pass depends on it
             pass
 
