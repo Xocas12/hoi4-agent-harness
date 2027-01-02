@@ -31,6 +31,7 @@ writes a new save), writes each file atomically, and answers ``lookup(view, id)`
 
 from __future__ import annotations
 
+import collections
 import hashlib
 import json
 import os
@@ -1684,6 +1685,12 @@ def page_sections(ctx: PageContext, reserved=(), between=None) -> list[Section]:
     return out
 
 
+def _with_late(alerts: list, late: list) -> list:
+    """``alerts``, and after them those of an overtaken build's run that they do not hold (#1632)."""
+    known = {a.ident for a in alerts}
+    return alerts + [a for a in late if a.ident not in known]
+
+
 def _handed_on(seconds: dict) -> None:
     """Between two parts of a build (#1553): the heavy turn goes to whoever waits for it. What
     that took is the build's 'heavy turn' part, not a part of the work around it."""
@@ -2229,6 +2236,20 @@ def write_atomic(path: Path, text: str, attempts: int = 5, differs: bool = False
 
 
 @dataclass
+class AlertRun:
+    """One run of the alert detectors: its build, and the seconds of both (#1632)."""
+
+    generation: int
+    date: str
+    save_date: str
+    #: what the build took until its files were written
+    build_s: float
+    #: the detectors after it, and how much of that was waiting for the heavy turn
+    seconds: float
+    turn_s: float = 0.0
+
+
+@dataclass
 class Report:
     """What one build did."""
 
@@ -2329,6 +2350,10 @@ class WorldFile:
         self._prev_ctx = None
         #: The alerts of the last build (alerts.run), most severe first.
         self.alerts: list = []
+        #: #1632: the runs of the alert detectors nobody has read yet (the responder's log
+        #: takes them out); each runs after its build's files are written.
+        self._late_alerts: list = []
+        self.alert_runs: collections.deque[AlertRun] = collections.deque(maxlen=200)
         self._names: dict[str, str] | None = None
         self._save_key: tuple | None = None
         self._public = None
@@ -2367,6 +2392,7 @@ class WorldFile:
                     self._section_cache = {}
                     self._on_disk = {}
                     self.last = None
+                    self.alerts, self._late_alerts = [], []
             return
         if gate is not None and gate.held and gate.poll():
             with self._lock:
@@ -2720,9 +2746,6 @@ class WorldFile:
         seconds = seconds if seconds is not None else {}
         started, before = time.time(), seconds.get("heavy turn", 0.0)
         built = sections(src, self._section_cache, self._signature(src))
-        # #1553: between two parts of a build (no lock is held at any of these points) the
-        # heavy turn goes to whoever waits for it
-        _handed_on(seconds)
         ctx = self._context(src)
         base = {s.path for s in built}
         if self.pages == "after":
@@ -2732,14 +2755,11 @@ class WorldFile:
                         for sec in self._page_secs[page] if sec.path not in base]
             built += held                 # each as the page last rendered it, with its own date
         else:
+            # #1553: between two parts of a build (no lock is held at any of these points) the
+            # heavy turn goes to whoever waits for it
+            _handed_on(seconds)
             built += page_sections(ctx, base, between=lambda: _handed_on(seconds))
-        from . import alerts as A
-
-        _handed_on(seconds)
-        self.alerts = A.run(self._prev_ctx, ctx, between=lambda: _handed_on(seconds))
-        self._prev_ctx = ctx
-        src.alerts = self.alerts
-        _handed_on(seconds)
+            _handed_on(seconds)
         # (what the build waited for its turn is a part of its own, not the render's)
         seconds["render"] = time.time() - started - (seconds.get("heavy turn", 0.0) - before)
         started = time.time()
@@ -2753,6 +2773,10 @@ class WorldFile:
                 self._page_of.clear()
                 self._page_save.clear()
                 built = [sec for sec in built if sec.source != "page" or sec.path in base]
+                self.alerts = []
+            # #1632: until this build's detectors have run, its INDEX keeps the alerts of the
+            # last run, each with its own date: no alert is out of a reader's sight meanwhile
+            src.alerts = list(self.alerts)
             state = self._state
             first = state["generation"] == 0
             texts = {sec.path: sec.text() for sec in built}
@@ -2797,13 +2821,56 @@ class WorldFile:
             generation = state["generation"]
         seconds["write"] = time.time() - started
         chars = sum(len(text) for text in self._texts.values())
-        self.last = Report(generation, src.date, len(self._texts), written, chars,
+        report = self.last = Report(generation, src.date, len(self._texts), written, chars,
                            len(self._texts[INDEX]), len(entries),
                            {k: round(v, 2) for k, v in seconds.items()}, src.save_date)
         self.error = "; ".join(src.notes) or None
-        if self.pages == "after":
+        # #1632: the files are written before the detectors run. No section holds an alert, and
+        # in a war the detectors, with the turns handed on between them, kept finished sections
+        # from their reader for up to two minutes. The INDEX does list the alerts: it is written
+        # again with them, unless a newer build has written its own meanwhile (_detect).
+        kept = src.alerts
+        self._detect(ctx, src, report)
+        with self._lock:
+            if self._last is not None and self._last[0] is src and src.alerts != kept:
+                self._write_index()
+                report.index_chars = len(self._texts[INDEX])
+        # (where a detector handed the turn on, another thread's build may have been written
+        # meanwhile: its pages are the newer ones, and are not put back to this build's)
+        if self.pages == "after" and self._last is not None and self._last[0] is src:
             self._queue_pages(ctx, base)
-        return self.last
+        return report
+
+    def _detect(self, ctx, src: Sources, report: Report) -> None:
+        """Every alert detector over the last build's context and this one's, in the same call as
+        the build and after its files, so every build has its own run: a newer save never takes
+        an older one's away. What each took is in ``alert_runs``, beside the build's seconds."""
+        from . import alerts as A
+
+        took: dict[str, float] = {}
+        started = time.time()
+        _handed_on(took)
+        found = A.run(self._prev_ctx, ctx, between=lambda: _handed_on(took))
+        with self._lock:
+            newest = self._last[0] if self._last is not None else None
+            if newest is None:
+                pass                            # another campaign has the folder: none of it is its own
+            elif newest is src:
+                self.alerts = src.alerts = _with_late(found, self._late_alerts)
+                self._late_alerts, self._prev_ctx = [], ctx
+            elif newest is getattr(self._prev_ctx, "src", None):
+                # Another thread's build was written, and had its own detectors, while these had
+                # handed the turn on. Its run compared with the same build before, so its alerts
+                # stand and the next run goes on from it. What only this build's save showed is
+                # added once, with its own date.
+                self.alerts = newest.alerts = _with_late(self.alerts, found)
+                self._write_index()
+                self.last.index_chars = len(self._texts[INDEX])
+            else:
+                self._late_alerts = _with_late(self._late_alerts, found)    # its run is not over
+        self.alert_runs.append(AlertRun(report.generation, src.date, src.save_date,
+                                        sum(report.seconds.values()), time.time() - started,
+                                        took.get("heavy turn", 0.0)))
 
     # -- the page worker (#1492) ---------------------------------------------------------------
 
