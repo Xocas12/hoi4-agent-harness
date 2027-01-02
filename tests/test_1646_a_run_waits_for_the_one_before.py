@@ -242,7 +242,7 @@ def test_1646_the_heavy_turn_is_given_away_for_the_wait(tmp_path, pages, trees, 
         assert turn.held
         mine.set()
         waited, behind, why = tree._wait_for_runs(second, SimpleNamespace(save_text=""), {})
-        assert heavy.holder().startswith("the run after")           # and taken again
+        assert heavy.TURNS.holder() == "the run after"          # and taken again
     first.thread.join(10)
     assert got == [True] and waited < 9 and (behind, why) == (1, "")
 
