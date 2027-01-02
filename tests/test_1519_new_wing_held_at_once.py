@@ -84,7 +84,8 @@ def test_1519_a_splits_parent_and_its_next_ids_are_held_before_the_save(index):
     r, game, _t, _log = make(index, [save(wings=BEFORE_SPLIT), save(wings=AFTER_SPLIT, other=1287)])
     at = seen(r, game)
     r(SPLIT)
-    assert at[1] == [h(1285, *range(1287, 1295))]
+    # #1622: the parent is listed before the split is posted, its next ids right after it
+    assert at[1] == [h(1285), h(1285, *range(1287, 1295))]
 
 
 def test_1519_the_likely_ids_are_dropped_after_two_minutes_without_a_save(index):

@@ -2407,6 +2407,7 @@ class AirNavyRoute(_Filter, _Route):
                     again, need = f"{of} did not allow it: {exc}", save_guard.now()
                     continue
                 if plan.release:
+                    self._unfirst(plan)             # #1622: handed back, not held a minute more
                     self.book.claim(plan, world.hour)
                     self._released(plan)
                     self._touched(anc.touches(plan))    # its claims are gone: the save alone again
@@ -2425,6 +2426,7 @@ class AirNavyRoute(_Filter, _Route):
                     return Delivered("live", True, text=(
                         f"{name} {plan.what}: already in force (it is your standing order and "
                         f"{shows}), so nothing was sent"))
+                self._hold_first(plan)          # #1622: on the list before the game runs it
                 _PARTS.posted = []
                 try:
                     ack = self._send(channel, plan)
@@ -2501,6 +2503,7 @@ class AirNavyRoute(_Filter, _Route):
             # save as ordered, so a mission given after a rebase waits for the wing's arrival
             cleared = self.book.claim(plan, self._hour_posted(world), seen,
                                       mark=save_guard.now()) or ""
+            self._unfirst(plan)                 # #1622: its claim holds them now
             self._hold_next(plan, world)
         # #1557, #1582: the next order on these units reads what this one changed, and no claim
         # carries it (nor a mission the region order reset and that could not be set again)
@@ -2671,6 +2674,8 @@ class AirNavyRoute(_Filter, _Route):
             return []
         with self.book.lock:
             keys = sorted({(k[0], k[1]) for k in self.book.claims})
+        now = self._clock()
+        keys = sorted(set(keys) | {u for u, until in self._first.items() if now < until})
         out: list[tuple[str, int]] = []
         if self.deploys_held():
             # #1473: the game's AI deploys no wing from this country's stock; wing_order deploy does
@@ -2737,6 +2742,36 @@ class AirNavyRoute(_Filter, _Route):
         ids = self._expected_ids()
         return (f"nor the wing just deployed or split off, by its likely number ({ids[0]} to "
                 f"{ids[-1]}) until a save shows it" if ids else "")
+
+    #: #1622: the units of an order about to be posted, held until then + FIRST_S; by then
+    #: its claim holds them, or the order was refused and they go back to the game's AI
+    FIRST_S = 60.0
+    _first: dict = {}
+
+    def _hold_first(self, plan) -> None:
+        """#1622 (U1599A line 1): the units of a wing or fleet order go on the AI filter's list
+        before the order is posted, not at the responder's next beat. In U1599A SOV's hold on
+        185, 1896 and 2591 was posted while paused and the first list naming them went out 3 s
+        after the game ran again: the game's AI could order them in between."""
+        domain = {"wing": "air", "task_force": "navy"}.get(plan.kind)
+        if domain not in self.filtered or not plan.ids:
+            return
+        until = self._clock() + self.FIRST_S
+        first = {u: t for u, t in self._first.items() if t > self._clock()}
+        first.update({(plan.kind, int(i)): until for i in plan.ids})
+        self._first = first
+        try:
+            said = self.keep_filter()
+        except Exception as exc:  # noqa: BLE001 - the order goes on; the next pass sends the list
+            said = f"AI filter not sent: {type(exc).__name__}: {exc}"
+        if said:
+            self._log(f"airnavy {self.tag}: {said}")
+
+    def _unfirst(self, plan) -> None:
+        """#1622: ``plan``'s units are held by its claim now, or handed back: off the early list."""
+        if self._first:
+            self._first = {u: t for u, t in self._first.items()
+                           if u not in {(plan.kind, int(i)) for i in plan.ids}}
 
     def _hold_next(self, plan, world) -> None:
         """#1519: a deploy or a split was just posted: hold the wing it makes by its likely id,
