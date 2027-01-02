@@ -173,7 +173,8 @@ def test_1557_a_request_that_can_wait_asks_one_gap_after_the_last_save_of_any_pr
     game.sleep(10.0)
     saved = ask(game, spaced=True, wait_s=90.0)
     assert saved.path == game.auto and len(game.asked) == 2
-    assert G.EVERY_S == 60.0 and G.EVERY_S <= game.asked[1] - written < G.EVERY_S + 1.0
+    # 60 s until #1572, which keeps one save coming at this distance for every country's sections
+    assert G.EVERY_S == 41.0 and G.EVERY_S <= game.asked[1] - written < G.EVERY_S + 1.0
 
 
 def test_1557_the_gap_is_read_at_each_request_and_20_s_is_the_control(game, monkeypatch):
@@ -303,7 +304,7 @@ def test_1557_every_save_asked_for_and_every_one_shared_is_in_the_log_with_its_p
     assert lines[2] == ("save shared: GER's quick look takes the one on its way, asked for GER's "
                         "read before a wing order")
     assert re.fullmatch(r"save asked for: GER's read-back of 2 wing or fleet orders \(it could wait, "
-                        r"and did for 5\d s; the last one was written 60 s ago\)", lines[3])
+                        r"and did for (3\d|4[01]) s; the last one was written 41 s ago\)", lines[3])
     assert len(lines) == 4 and len(game.asked) == 2
 
 
@@ -333,11 +334,11 @@ def test_1557_an_order_is_placed_by_the_newest_save_and_the_answer_names_its_dat
     r = route(rig)
     with acting(G._Process()):
         ask(rig, why="SOV's read of a save for a decision")      # another country's, a while ago
-    rig.sleep(80.0)                                              # within one gap and FRESH_S
+    rig.sleep(G.EVERY_S + G.FRESH_S - 10.0)                      # within one gap and FRESH_S
     start = rig.t
     got = r(MISSION)
     assert got.ok and len(rig.asked) == 1 and rig.t - start < 2.0
-    assert re.search(r"placed by the save of 1941\.6\.1\.12 \(asked for 8\d s ago\)", got.text)
+    assert re.search(r"placed by the save of 1941\.6\.1\.12 \(asked for 6\d s ago\)", got.text)
     assert rig.mission == 4 and WAITS in got.text
 
 

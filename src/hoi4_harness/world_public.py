@@ -1288,6 +1288,31 @@ MAX_TRIES = 3
 HEAVY_PART = "heavy turn"
 
 
+#: #1572: between two polls the watch's thread looks this often at the folder's newest save, and
+#: a save whose stamp it has seen for ``QUICK_STILL_S`` and which ends the way a save does is
+#: read without waiting out the settle time. (The game writes ``<name>_temp.hoi4`` and renames
+#: it, and the order routes have read saves by the stamp alone, twice half a second apart,
+#: since #1455: 354 reads in the war run of 01-02, none of a save that was not whole.)
+QUICK_LOOK_S = 1.0
+QUICK_STILL_S = 0.9                     # two looks one QUICK_LOOK_S apart, whatever the timer rounds
+_SAVE_END = re.compile(rb'(?:\A|\n)checksum="[0-9A-Fa-f]+"\Z')
+
+
+def _ends_whole(path: Path) -> bool:
+    """Whether the file at ``path`` ends the way a finished text save does: with its last
+    block's ``}`` or with the ``checksum="..."`` line (prodcmd.whole's rule for the end)."""
+    from .shared_read import open_shared
+
+    try:
+        with open_shared(path) as handle:
+            size = handle.seek(0, os.SEEK_END)
+            handle.seek(max(0, size - 256))
+            tail = handle.read(256).rstrip()
+    except OSError:
+        return False
+    return tail.endswith(b"}") or _SAVE_END.search(tail) is not None
+
+
 def newest_save(save_dir: Path, game_date: str | None = None) -> Path | None:
     """The save the own-country half reads too (world.newest_save): finished saves only (no
     ``_temp``), text saves, and within the game's date when it is known, so a save left by another
@@ -1437,6 +1462,13 @@ class WorldWatch:
         #: the watch may have asked for the next save's turn.
         self.pass_turn = None
         self._turn_now = None                   # the turn of the poll under way, for its pass
+        self._gave = None                       # the turn given back last (once each, #1572)
+        #: #1572: the save turn goes on as soon as both parses are done, not at the end of the
+        #: pass. Set where nobody plays (cli._save_turn); with a person the turn is the whole
+        #: pass's, as it has been since #1173.
+        self.give_early = False
+        #: ``(mark, when)``: the newest save's stamp and when the watch first saw it (#1572).
+        self._stood: tuple | None = None
         #: Seconds of the parts of the last finished pass, in their order (#1173): the public
         #: parse, the sections, the own picture, the header, publishing it, the listeners.
         self.last_parts: dict[str, float] = {}
@@ -1757,7 +1789,7 @@ class WorldWatch:
             return False
         mark = (str(path), stat.st_mtime, stat.st_size)
         if (mark == self._seen or self._tries.get(mark, 0) >= MAX_TRIES
-                or (settle_seconds > 0 and time.time() - stat.st_mtime < settle_seconds)):
+                or not self._settled(mark, settle_seconds)):
             return False
         if not read:
             return False                        # #1173: there to read only now; the next poll asks
@@ -1782,9 +1814,46 @@ class WorldWatch:
             return None
         mark = (str(path), stat.st_mtime, stat.st_size)
         if (mark == self._seen or self._tries.get(mark, 0) >= MAX_TRIES
-                or (settle_seconds > 0 and time.time() - stat.st_mtime < settle_seconds)):
+                or not self._settled(mark, settle_seconds)):
             return None
         return path, mark
+
+    def _settled(self, mark: tuple, settle_seconds: float) -> bool:
+        """Whether the game has finished the save ``mark`` names: its last write is
+        ``settle_seconds`` old, or (#1572) the watch has seen this very stamp for
+        ``QUICK_STILL_S`` and the file ends the way a save does."""
+        if settle_seconds <= 0 or time.time() - mark[1] >= settle_seconds:
+            return True
+        stood, now = self._stood, time.monotonic()
+        if stood is None or stood[0] != mark:
+            self._stood = (mark, now)
+            return False
+        return now - stood[1] >= QUICK_STILL_S and _ends_whole(Path(mark[0]))
+
+    def _landed(self) -> bool:
+        """Between two polls (#1572): whether a save is there that the next poll would read.
+        A look at the folder and no more: nothing is read, no turn is asked for. While the
+        folder's newest file is the save read last, that is one listing of the folder."""
+        from .adapters.savegame import save_files
+
+        try:
+            files = save_files(self.save_dir)
+            seen = self._seen
+            if not files or (seen is not None and (str(files[0][0]), files[0][1]) == seen[:2]):
+                return False
+            return self._due() is not None
+        except Exception:  # noqa: BLE001 - the poll after the usual wait finds out
+            return False
+
+    def _idle(self) -> None:
+        """The wait between two polls: ``poll`` seconds, ended as soon as a save has landed
+        (looked for every ``QUICK_LOOK_S``). Until #1572 a save waited up to 20 s here and 5 s
+        more to be taken for finished, a third of what a country's sections were behind."""
+        end = time.monotonic() + self.poll
+        while not self._stop.is_set():
+            left = end - time.monotonic()
+            if left <= 0 or self._stop.wait(min(QUICK_LOOK_S, left)) or self._landed():
+                return
 
     def _superseding(self, mark: tuple, settle_seconds: float) -> tuple | None:
         """``(path, mark)`` of a finished save written after ``mark``, else None."""
@@ -1801,7 +1870,7 @@ class WorldWatch:
             return None
         newer = (str(path), stat.st_mtime, stat.st_size)
         if (newer == mark or stat.st_mtime < mark[1] or self._tries.get(newer, 0) >= MAX_TRIES
-                or (settle_seconds > 0 and time.time() - stat.st_mtime < settle_seconds)):
+                or not self._settled(newer, settle_seconds)):
             return None
         return path, newer
 
@@ -1890,6 +1959,12 @@ class WorldWatch:
                 own = f"(your own country's picture could not be read: {type(exc).__name__})"
             if own:
                 text = own + "\n\n" + text
+        # #1572: both parses are done. What is left of the pass computes in this process's
+        # interpreter, one core whatever the others do, so where nobody plays the session's
+        # save turn goes on now: the next country's parse starts here, not after this one's
+        # header, tree and screens
+        if self.give_early:
+            self._give_turn(self._turn_now)
         lap("own")
         head = ""
         if self.me:
@@ -2006,7 +2081,7 @@ class WorldWatch:
         try:
             while not self._stop.is_set():
                 self._poll()
-                self._stop.wait(self.poll)
+                self._idle()
         finally:
             self.polling = False
 
@@ -2057,8 +2132,9 @@ class WorldWatch:
         return True, taken
 
     def _give_turn(self, taken) -> None:
-        if taken is None or self.turn is None:
+        if taken is None or self.turn is None or taken is self._gave:
             return
+        self._gave = taken                      # #1572: given back after the parses, and once
         try:
             self.turn.give(taken)
         except Exception:  # noqa: BLE001 - a holder too long is not waited for (HOLD_S)

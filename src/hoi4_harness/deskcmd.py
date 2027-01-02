@@ -159,9 +159,14 @@ class _Route:
         return channel
 
     def _post(self, channel, name: str, **values):
+        from . import save_guard
+
         recipe = cmdchannel.recipe_for(name, layouts=self.layouts, allow_static=self.unproven, **values)
         try:
-            ack = channel.post_wait(recipe, self.ack_s)
+            # #1572: the post is this route's kind: a read of another kind that it cannot
+            # change goes on taking the save it would have taken (save_guard.recent)
+            with save_guard.posting(self.kind):
+                ack = channel.post_wait(recipe, self.ack_s)
         except (cmdchannel.NotReady, OSError) as exc:
             raise self._later(f"{name}: {type(exc).__name__}: {exc}") from exc
         if not ack:
@@ -360,6 +365,27 @@ class _Filter:
             "the game's AI answers requests again")
 
 
+def save_for(route, channel, *, fresh: bool = False, after=None) -> str:
+    """``route._save(channel)`` with what this one read needs of its save (#1572, see
+    ``EventRoute._save``): ``fresh``, a save asked for now; ``after``, one asked for after that
+    moment (save_guard.now). Said beside the call, not as its argument, so ``_save`` stays the
+    one-argument seam it has always been; each thread's wish is its own."""
+    wishes = route.__dict__.setdefault("_wishes", {})
+    ident = threading.get_ident()
+    wishes[ident] = (fresh, after)
+    try:
+        return route._save(channel)
+    finally:
+        wishes.pop(ident, None)
+
+
+def shared_save(route) -> bool:
+    """Whether the route's last ``_save`` was given a save another request had asked for."""
+    from . import save_guard
+
+    return isinstance(getattr(getattr(route, "_saved", None), "ack", None), save_guard.Shared)
+
+
 class EventRoute(_Route):
     """``route(order) -> Delivered`` for the decision desk's events kind (decisions.routes_for).
     ``autosave`` is the file the game's autosave command writes. ``standing`` holds the answers
@@ -387,6 +413,14 @@ class EventRoute(_Route):
         """The text of a save written now (prodcmd's rule: asked for, waited for until it stops
         growing, whole).
 
+        #1572, with nobody playing: a route of production, requests, diplomacy or
+        intelligence takes the newest save when that one is new enough for it
+        (save_guard.recent: asked for after this country's last post that could change what
+        the route reads, and a few game days old at the most). What one read needs beyond
+        that is said through :func:`save_for`: a save of now whatever is there, as every read
+        was before (the read-back of a post, the second try of an order the shared save did
+        not allow), or one asked for after a moment (a request heard of since).
+
         The read is a heavy job and takes a turn (heavy.py, #1553), after the wait for the game
         to write the save: nothing is computed here meanwhile. It is a read for an order, so it
         goes to the front of the line and waits two seconds at the most (``parsing`` is the
@@ -404,10 +438,18 @@ class EventRoute(_Route):
         if not ask.get("why"):
             ask["why"] = (f"{getattr(self, 'tag', '?')}'s read of a save for "
                           f"{getattr(self, 'kind', 'an order')}")
+        if "need" not in ask:
+            kind = getattr(self, "kind", "")
+            fresh, after = (getattr(self, "_wishes", None) or {}).get(threading.get_ident(), (False, None))
+            if fresh:
+                ask["need"] = save_guard.now()
+            elif kind in save_guard.SHARING:
+                ask["need"] = save_guard.recent(kind, after)
         # one path for every harness save: a person's own autosave is put back (#1090)
         saved = save_guard.guarded(lambda: self._post(channel, SAVE, flag=1), autosave=self.autosave,
                                    wait_s=self.save_wait_s, clock=self._clock, sleep=self._sleep,
                                    **ask)
+        self._saved = saved
         if slot is not None:
             slot.saved = saved
         ack = saved.ack
@@ -1998,8 +2040,13 @@ class AirNavyRoute(_Filter, _Route):
                         or not ack.posted:
                     return ack
             return ack
+        from . import save_guard
+
         try:
-            return channel.post_wait(recipe, self.ack_s)
+            # #1572: a wing or fleet order changes nothing a read of production, requests,
+            # diplomacy or intelligence shows (save_guard.recent)
+            with save_guard.posting(self.kind):
+                return channel.post_wait(recipe, self.ack_s)
         except (cmdchannel.NotReady, OSError) as exc:
             raise self._later(f"{plan.command}: {type(exc).__name__}: {exc}") from exc
 

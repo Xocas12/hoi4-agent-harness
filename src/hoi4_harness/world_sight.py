@@ -60,6 +60,19 @@ FALLBACK_WAIT_S = 3.0
 LOCK_WAIT_S = 4.0
 #: Lines of a map answer the look shows (the full sweep is ~1,081 states).
 MAP_ROWS = 60
+#: The seconds this thread's questions to the game have taken since it last asked for a count.
+_SPENT = threading.local()
+
+
+def spent_asking(reset: bool = False) -> float:
+    """The seconds this thread has waited for the game's answers (``LiveSight.ask``) since the
+    count was last started again (``reset``). A slow look says it in the log (#1572): a look
+    waits up to ``LOCK_WAIT_S`` for the channel, ``BUSY_WAIT_S`` for a post the channel turned
+    down and ``FALLBACK_WAIT_S`` for the save's screen, 11 s when every one runs out."""
+    spent = getattr(_SPENT, "asked", 0.0)
+    if reset:
+        _SPENT.asked = 0.0
+    return spent
 
 _ARG_NAMES = tuple(f"s{i}" for i in range(STATES_PER_POST))
 #: The buildings the sights line carries a damaged level for (#829): ``<key>_d``.
@@ -388,6 +401,15 @@ class LiveSight:
         return _Peeking(self, why)
 
     def ask(self, short: str, args: dict, peek: bool = False) -> Answer:
+        """One question to the game. The seconds it takes are added up for the thread's look
+        (``spent_asking``, #1572: a slow look says how long it waited for the game)."""
+        began = time.monotonic()
+        try:
+            return self._ask_or_peek(short, args, peek)
+        finally:
+            _SPENT.asked = getattr(_SPENT, "asked", 0.0) + time.monotonic() - began
+
+    def _ask_or_peek(self, short: str, args: dict, peek: bool = False) -> Answer:
         batch = getattr(self._batch, "now", None)
         if peek and batch is not None:
             # inside a turn's one peek: live while it is open, and no new one after it

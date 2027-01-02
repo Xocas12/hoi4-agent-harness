@@ -209,8 +209,11 @@ class ProductionRoute:
         return channel
 
     def _post(self, channel, name: str, **values):
+        from . import save_guard
+
         recipe = cmdchannel.recipe_for(name, layouts=self.layouts, **values)
-        ack = channel.post_wait(recipe, self.ack_s)
+        with save_guard.posting("production"):      # #1572: a production post, for the reads
+            ack = channel.post_wait(recipe, self.ack_s)
         if not ack:
             # cmdchannel.Pending (#681): sent and still queued; posting the same command again
             # asks for its late ack first, so it never runs twice
@@ -238,9 +241,12 @@ class ProductionRoute:
         self._read_at = None
         from . import save_guard
 
-        # one path for every harness save: a person's own autosave is put back (#1090)
+        # one path for every harness save: a person's own autosave is put back (#1090). #1572,
+        # with nobody playing: the newest save when it was asked for after this country's last
+        # production post and is a few game days old at the most; one of now for a read-back
         saved = save_guard.guarded(lambda: self._post(channel, SAVE, flag=1), autosave=self.autosave,
                                    wait_s=self.save_wait_s, clock=self._clock, sleep=self._sleep,
+                                   need=save_guard.now() if force else save_guard.recent("production"),
                                    why=f"{self.tag}'s read of the production lines")
         if saved.ack is None or not saved.ack.posted:
             raise NotNow(saved.why or "the game did not take the save request", later=True)
