@@ -1933,13 +1933,25 @@ class WorldWatch:
         # A save written during that parse: this one is not built (#637). The own half would be
         # read from the newer one anyway (the observer takes the newest), and the two halves of
         # one tree would differ. Once a pass: saves that keep coming must not starve it.
-        newer = None if superseded else self._superseding(mark, settle_seconds)
+        # #1591: with the session's one parse the own half is on its way already, of this very
+        # save. Nothing would differ, and a new start would throw half a read away: it is built,
+        # and the next pass takes the newer one.
+        shared = bool(world.__dict__.pop("_shared", False))
+        newer = None if superseded or shared else self._superseding(mark, settle_seconds)
         if newer is not None:
             lap("a save not built")
             return self._pass(*newer, settle_seconds, superseded=True, began=began, took=took)
         if self._older(path, mark, world):
             return False                        # the file was older than its head said
         lap("public")
+        from . import world as W
+
+        with W.pass_of(mark if shared else None, getattr(world, "date", None)):
+            return self._publish_pass(path, mark, world, began, took, lap)
+
+    def _publish_pass(self, path: Path, mark: tuple, world, began: float, took: dict[str, float],
+                      lap) -> bool:
+        """What follows the public parse in a pass (_pass_in_turn)."""
         # Read once: the public parse and the plugins' text share these bytes.
         data = world.__dict__.pop("_bytes", None)
         now = facts(world, self.names, self.start_owners)

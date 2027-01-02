@@ -1515,6 +1515,11 @@ def _save_turn(args, tag: str, sight, say, at_once: bool = False) -> None:
         say(f"save turn {tag}: none taken: nobody plays and this PC has {os.cpu_count()} logical "
             f"processors and over {save_turn.AT_ONCE_FREE_MB} MB of memory free, so every responder "
             f"reads a new save when it sees it ({save_turn.WAIT_ENV}=60 brings the turns back)")
+        if (os.environ.get("HOI4_SHARED_PARSE") or "1").strip().lower() not in ("0", "off", "no", "false"):
+            # #1591: and the half of a save that is the same for all of them is parsed once
+            from . import save_worker
+
+            save_worker.share(pid_files[0].parent)
         return
     watch.turn = save_turn.Turn(pid_files[0].parent / save_turn.FILE, tag, log=say)
     watch.give_early = bool(at_once)        # #1572, nobody plays: on after the parses

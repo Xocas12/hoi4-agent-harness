@@ -78,6 +78,7 @@ def kept(text: str, name: str, make, *values, objects: tuple = ()):
     if (held is not None and len(held[0]) == len(objects)
             and all(mine is theirs for mine, theirs in zip(held[0], objects, strict=True))):
         COUNTS["kept"] += 1
+        of.ident = id(text)          # the text it is asked of lives: _keep goes by it
         return copy.deepcopy(held[1])
     answer = make()
     COUNTS["read"] += 1
@@ -94,6 +95,39 @@ def kept(text: str, name: str, make, *values, objects: tuple = ()):
         of.ident = id(text)
         of.facts[key] = (tuple(objects), mine)
     return answer
+
+
+def of_text(text: str, me: str) -> dict:
+    """``{(name, values): answer}`` of the readings that need a save's text and the country's tag
+    and nothing else: what the detectors ask ``kept`` for, made by the save worker's child for
+    its responder (#1591). A reading that raises is left out; the detector meets the error."""
+    from . import air_idle_alert, outdated_alert, projects_raids
+
+    out = {}
+    for name, read in (("air_idle_alert.reserve_planes", air_idle_alert.reserve_planes),
+                       ("air_idle_alert.idle_wings", air_idle_alert.idle_wings),
+                       ("outdated_alert.outdated_lines", outdated_alert.outdated_lines),
+                       ("projects_raids.bomb_stock", projects_raids.bomb_stock)):
+        try:
+            out[(name, (me,))] = read(text, me)
+        except Exception:  # noqa: BLE001
+            continue
+    return out
+
+
+def take(text: str, found: dict) -> None:
+    """Keep ``found`` (of_text, made of this very text in another process) as if read here."""
+    if not text or not on():
+        return
+    at = mark(text)
+    with _LOCK:
+        of = _KEPT.get(at)
+        if of is None:
+            while len(_KEPT) >= TEXTS_KEPT:
+                _KEPT.pop(next(iter(_KEPT)), None)
+            of = _KEPT[at] = _Of(id(text))
+        for key, answer in found.items():
+            of.facts.setdefault(key, ((), answer))
 
 
 def texts_kept() -> int:

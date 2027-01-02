@@ -2618,9 +2618,13 @@ class WorldFile:
             self._public, self._ledger, self._save_key = None, {}, None
         if path is not None:
             try:
-                stat = Path(path).stat()
-                key = (str(path), stat.st_mtime, stat.st_size)
-                due = key != self._save_key and (held is None or held[1] == stat.st_mtime)
+                mark = getattr(W.PASS, "mark", None)
+                if mark is not None and held is not None and tuple(held) == tuple(mark[:2]):
+                    key = tuple(mark)   # #1591: the save of the pass, whatever the file is by now
+                else:
+                    stat = Path(path).stat()
+                    key = (str(path), stat.st_mtime, stat.st_size)
+                due = key != self._save_key and (held is None or held[1] == key[1])
                 fresh = self._public_world(Path(path)) if due else STILL_READING
                 if due and fresh is STILL_READING:
                     src.notes.append(f"public world: the save is still being read (over "
