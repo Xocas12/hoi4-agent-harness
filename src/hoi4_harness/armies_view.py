@@ -224,6 +224,12 @@ def _keep_scans(texts) -> None:
             _SCAN_CACHE.pop(key, None)
 
 
+def empty_plans_of(text: str, me: str) -> set[str]:
+    """``empty_plans`` of the country in a save's text. No part of it is a name from the game's
+    files (the index only names the commanders), so the save worker can read it too (#1591)."""
+    return set(empty_plans(armies(_scan_of_text(text), None, me)))
+
+
 def _empty_of(ctx) -> tuple[set[str], str] | None:
     text = getattr(ctx, "save_text", "") if ctx is not None else ""
     if not text:
@@ -232,11 +238,11 @@ def _empty_of(ctx) -> tuple[set[str], str] | None:
     from .adapters.savegame import save_date
     from .air_navy import save_date as raw_date
 
-    index, me, unplaced = getattr(ctx, "index", None), (ctx.tag or "").upper(), []
+    me, unplaced = (ctx.tag or "").upper(), []
 
     def read() -> set[str]:
         try:
-            got = armies(_scan_of_text(text), index, me)
+            got = armies(_scan_of_text(text), None, me)
         except Exception:  # noqa: BLE001 - a save this reader cannot place says nothing
             unplaced.append(True)
             raise
@@ -244,7 +250,7 @@ def _empty_of(ctx) -> tuple[set[str], str] | None:
 
     try:
         # a save's reading is kept until the save after it has been compared (readings.kept)
-        empty = readings.kept(text, "armies_view.empty_plans", read, me, objects=(index,))
+        empty = readings.kept(text, "armies_view.empty_plans", read, me)
     except Exception:
         if unplaced:
             return None

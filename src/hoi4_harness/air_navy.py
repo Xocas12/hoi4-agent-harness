@@ -496,10 +496,12 @@ def picture(text: str) -> dict:
     key = (id(text), len(text), text[:256], text[-64:])
     got = _PICTURE.pop(key, None)               # taken out and put back: most recently used last
     if got is None:
-        air, bases = read_air(text)
+        from . import readings
+
+        # #1591: the save worker's, when it has read this save for the detectors
+        data, contacts = readings.sent(text, "air_navy.picture") or (read_picture(text), {})
         while len(_PICTURE) >= PICTURES_KEPT:
             hooks.drop_oldest(_PICTURE)
-        contacts: dict[str, dict] = {}
 
         def contacts_of(tag: str, _text=text, _cache=contacts) -> dict[int, list[dict]]:
             if tag not in _cache:
@@ -507,13 +509,25 @@ def picture(text: str) -> dict:
             return _cache[tag]
 
         contacts_of.save_text = text        # for _keep_pictures
-        got = {"air": air, "bases": bases, "base_info": read_air_bases(text),
-               "fleets": read_fleets(text), "admirals": read_admirals(text),
-               "dominance": read_dominance(text), "sunk_convoys": read_sunk_convoys(text),
-               "combats": read_naval_combats(text), "date": save_date(text),
-               "contacts": contacts_of}
+        got = {**data, "contacts": contacts_of}
     _PICTURE[key] = got
     return got
+
+
+def read_picture(text: str) -> dict:
+    """``picture`` read from the text, without ``contacts``."""
+    air, bases = read_air(text)
+    return {"air": air, "bases": bases, "base_info": read_air_bases(text),
+            "fleets": read_fleets(text), "admirals": read_admirals(text),
+            "dominance": read_dominance(text), "sunk_convoys": read_sunk_convoys(text),
+            "combats": read_naval_combats(text), "date": save_date(text)}
+
+
+def picture_to_send(text: str, me: str) -> tuple[dict, dict]:
+    """What the save worker sends of ``picture`` (readings.of_text): all of it but ``contacts``,
+    and the contacts ``me`` has."""
+    got = picture(text)
+    return ({k: v for k, v in got.items() if k != "contacts"}, {me: got["contacts"](me)})
 
 
 @hooks.by_text

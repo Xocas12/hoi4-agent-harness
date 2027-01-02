@@ -279,7 +279,7 @@ def test_1591_the_readings_made_by_the_worker_are_the_detectors_own(session, mon
     text = watch.save_text()
     assert "\r\n" in text
     here = readings.of_text(text, "SWE")
-    assert len(here) == 4
+    assert len(here) == 8
 
     def no():
         raise AssertionError("read again")

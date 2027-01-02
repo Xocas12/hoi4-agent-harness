@@ -628,20 +628,31 @@ def _add_days(date: str, days: int) -> str:
         return "?"
 
 
+def _decision_status(own: dict) -> dict:
+    return own.get("decision_status") if isinstance(own.get("decision_status"), dict) else {}
+
+
+def _timed(own: dict) -> list[tuple[str, int, str]]:
+    """(id, days, state) of the country's timed decisions."""
+    return [(str(t.get("decision")), int(_f(t.get("days"))), str(t.get("state")))
+            for t in _items(_decision_status(own).get("active_timed_decision")) if isinstance(t, dict)]
+
+
+def _is_mission(name: str, known: set[str] | None) -> bool:
+    """``known``: mission_ids; None without a playset."""
+    return name in known if known is not None else "mission" in name
+
+
 def read_decisions(text: str, tag: str, index=None) -> dict:
     own = own_block(text, tag)
-    status = own.get("decision_status") if isinstance(own.get("decision_status"), dict) else {}
+    status = _decision_status(own)
     missions_known = mission_ids(index)
     date = save_date(text)
     missions, timed, cooldown = [], [], []
-    for t in _items(status.get("active_timed_decision")):
-        if not isinstance(t, dict):
-            continue
-        name, days, state = str(t.get("decision")), int(_f(t.get("days"))), str(t.get("state"))
-        is_mission = name in missions_known if missions_known is not None else "mission" in name
+    for name, days, state in _timed(own):
         if state == "active":
             row = {"id": name, "days_left": days, "due": _add_days(date, days)}
-            (missions if is_mission else timed).append(row)
+            (missions if _is_mission(name, missions_known) else timed).append(row)
         elif days > 0:
             cooldown.append({"id": name, "days": days})
     for t in _items(status.get("decision_to_re_enable")):
@@ -759,15 +770,28 @@ RESISTANCE_ALERT = 50.0
 
 
 def snapshot(ctx) -> dict:
+    from . import readings
+
     text, tag = save_text_of(ctx), str(ctx.tag).upper()
     if not text:
         return {}
-    defs = bop_defs(getattr(ctx, "index", None), getattr(ctx, "game_dir", None))
+    index = getattr(ctx, "index", None)
+    defs = bop_defs(index, getattr(ctx, "game_dir", None))
+    # #1591: the save worker's reading of the save when there is one, and here what takes the
+    # game's files: the range a balance is in, and which timed decisions are missions
+    got = dict(readings.sent(text, "dlc_page.facts", tag) or facts(text, tag))
     bop = {}
-    for b in read_bop(text, tag):
-        r = active_range(defs.get(b["id"]), b["value"])
-        bop[b["id"]] = r.id if r else f"{b['value']:+.1f}"
-    dec = read_decisions(text, tag, getattr(ctx, "index", None))
+    for ident, value in got["bop"]:
+        r = active_range(defs.get(ident), value)
+        bop[ident] = r.id if r else f"{value:+.1f}"
+    known = mission_ids(index)
+    missions = [(name, days) for name, days in got.pop("timed") if _is_mission(name, known)]
+    return {**got, "bop": bop, "missions": dict(sorted(missions, key=lambda row: row[1]))}
+
+
+def facts(text: str, tag: str) -> dict:
+    """What ``snapshot`` takes from the save's text alone: ``bop`` as (id, value) and ``timed``,
+    the timed decisions that run, as (id, days left)."""
     occ = read_occupation(text, tag)
     ex = read_exile(text, tag)
     market = read_market(text, tag)
@@ -784,8 +808,8 @@ def snapshot(ctx) -> dict:
         if isinstance(p, dict) and p.get("completed"):
             projects.add(pid)
     peace = sg.top_block(text, "peace_conference") or {}
-    return {"date": dec["date"], "bop": bop,
-            "missions": {m["id"]: m["days_left"] for m in dec["missions"]},
+    return {"date": save_date(text), "bop": [(b["id"], b["value"]) for b in read_bop(text, tag)],
+            "timed": [(name, days) for name, days, state in _timed(own) if state == "active"],
             "resistance": {a["from"]: a["resistance"] for a in occ["areas"]},
             "exiled_in": ex["exiled_in"], "mio_points": mio_points, "projects": projects,
             "contracts": len(market["contracts"]),

@@ -228,8 +228,11 @@ def _op_readings(state: dict, meta: dict, blobs: list):
     held = sg.held_bytes()
     if held is None or held[0] != meta["key"] or held[1][:2] == b"PK":
         return {"held": False}, []
-    return {"held": True}, [pickle.dumps(readings.of_text(sg.as_written(held[1]), meta["me"]),
-                                         protocol=pickle.HIGHEST_PROTOCOL)]
+    try:
+        return {"held": True}, [pickle.dumps(readings.of_text(sg.as_written(held[1]), meta["me"]),
+                                             protocol=pickle.HIGHEST_PROTOCOL)]
+    finally:
+        readings.let_go()
 
 
 _OPS = {"hello": _op_hello, "context": _op_context, "public": _op_public, "own": _op_own,

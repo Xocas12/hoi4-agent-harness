@@ -99,20 +99,56 @@ def kept(text: str, name: str, make, *values, objects: tuple = ()):
 
 def of_text(text: str, me: str) -> dict:
     """``{(name, values): answer}`` of the readings that need a save's text and the country's tag
-    and nothing else: what the detectors ask ``kept`` for, made by the save worker's child for
-    its responder (#1591). A reading that raises is left out; the detector meets the error."""
-    from . import air_idle_alert, outdated_alert, projects_raids
+    and nothing else: what the detectors ask ``kept`` or ``sent`` for, made by the save worker's
+    child for its responder (#1591). One that raises is left out; the detector meets the error."""
+    from . import (
+        air_idle_alert,
+        air_navy,
+        armies_view,
+        dlc_page,
+        espionage,
+        outdated_alert,
+        projects_raids,
+    )
 
     out = {}
     for name, read in (("air_idle_alert.reserve_planes", air_idle_alert.reserve_planes),
                        ("air_idle_alert.idle_wings", air_idle_alert.idle_wings),
                        ("outdated_alert.outdated_lines", outdated_alert.outdated_lines),
-                       ("projects_raids.bomb_stock", projects_raids.bomb_stock)):
+                       ("projects_raids.bomb_stock", projects_raids.bomb_stock),
+                       ("dlc_page.facts", dlc_page.facts),
+                       ("espionage.picture", espionage.picture_to_send),
+                       ("armies_view.empty_plans", armies_view.empty_plans_of)):
         try:
             out[(name, (me,))] = read(text, me)
         except Exception:  # noqa: BLE001
             continue
+    try:                                 # one for all: the pages and the detectors share it
+        out[("air_navy.picture", ())] = air_navy.picture_to_send(text, me)
+    except Exception:  # noqa: BLE001
+        pass
     return out
+
+
+def sent(text: str, name: str, *values):
+    """The save worker's answer ``name`` for ``text`` (of_text), or None when there is none: a
+    detector then reads the text. It is the kept object itself, for a reading that adds what
+    the worker does not have (the game's files, the sides of a war): it must not be changed."""
+    if not text or not on():
+        return None
+    with _LOCK:
+        of = _KEPT.get(mark(text))
+        held = of.facts.get((name, values)) if of is not None else None
+    return held[1] if held is not None else None
+
+
+def let_go() -> None:
+    """In the save worker's child, after of_text: nothing read of the text stays."""
+    from . import dlc_page, domain_glue
+
+    hooks.settle_texts()
+    domain_glue._BLOCKS.clear()
+    dlc_page._PER_SAVE.update(key=None, v={})
 
 
 #: The newest save whose text was decoded here, and the newest the save worker sent readings
