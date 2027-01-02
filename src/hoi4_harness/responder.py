@@ -2209,7 +2209,8 @@ class Responder:
             try:
                 alerts, note = warn(date)
                 if sweep is not None:           # no raidsweep thread: the tick's read, as before
-                    more, more_note = sweep(date)
+                    more, more_note = sweep(date, now=lambda: log_date(self._game_log())
+                                            if self._game_log() else None)   # #1616
                     alerts = list(alerts) + list(more)
                     note = "; ".join(n for n in (note, more_note) if n)
                 if note:
@@ -2241,7 +2242,9 @@ class Responder:
         route = getattr(sweep, "__self__", sweep)      # the RaidRoute the read is a method of
         before = getattr(route, "_warned_day", None)
         began = time.monotonic()
-        alerts, note = sweep(date)
+        # #1616: and again once the game has answered, which dates the answer if the day turned
+        alerts, note = sweep(date, now=lambda: log_date(self._game_log())
+                             if self._game_log() else None)
         took = time.monotonic() - began
         if note:
             self._log(f"responder {self.tag}: {note}")
