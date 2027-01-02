@@ -670,7 +670,14 @@ measure; nothing here was timed beside a game.
   to two minutes in a bench of four countries at war. Every build still has its own run of the
   detectors, over the build before it and itself, in the same call. INDEX.md does list the
   alerts: it is written again once they are out, and until then it keeps those of the last
-  run, each with its date. The build line's seconds
+  run, each with its date. One run at a time (#1646): the save pass and the log pass build in
+  threads of their own, and side by side both runs compared with the same older build and read
+  the same saves for it. A run now waits for those of the builds written before its own, with
+  the heavy turn given away and for `RUN_WAIT_S` (90 s) at the most, and compares with the last
+  of them; its sections are on disk before it waits. Past that time it goes ahead beside the
+  other. Another campaign, an earlier save loaded or a stop ends the wait, and what a run of
+  the game before finds is dropped. The run's log line says what it waited for and how long.
+  The build line's seconds
   end with the files; a line of its own, `alerts of build N ... out in T s`, gives the build's
   and the detectors' seconds and their sum.
 * One save for every country, and looks first (#1572, `save_guard.py`, `heavy.py`,
