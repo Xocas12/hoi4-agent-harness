@@ -1511,7 +1511,13 @@ def detect_bombs(prev_ctx, ctx) -> list:
     if not old or not new or old == new:
         return []
     me = str(ctx.tag).upper()
-    return bomb_alerts(bomb_stock(old, me), bomb_stock(new, me), me, save_date(new))
+    from . import readings
+
+    def stock(text: str) -> dict:
+        # a save's reading is kept until the save after it has been compared (readings.kept)
+        return readings.kept(text, "projects_raids.bomb_stock", lambda: bomb_stock(text, me), me)
+
+    return bomb_alerts(stock(old), stock(new), me, save_date(new))
 
 
 def _reactors(scan: S.SaveScan, me: str, kinds) -> list[dict]:

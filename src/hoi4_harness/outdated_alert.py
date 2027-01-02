@@ -78,11 +78,14 @@ def _lines_of(ctx) -> tuple[dict[str, tuple[str, str]], str] | None:
     text = getattr(ctx, "save_text", "") if ctx is not None else ""
     if not text:
         return None
+    from . import readings
     from .adapters.savegame import save_date
     from .air_navy import save_date as raw_date
 
+    tag = (ctx.tag or "").upper()
     try:
-        got = outdated_lines(text, ctx.tag or "")
+        # a save's reading is kept until the save after it has been compared (readings.kept)
+        got = readings.kept(text, "outdated_alert.outdated_lines", lambda: outdated_lines(text, tag), tag)
     except Exception:  # noqa: BLE001 - a save this reader cannot place says nothing
         return None
     return got, save_date(raw_date(text)) or ""
