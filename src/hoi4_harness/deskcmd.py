@@ -1641,8 +1641,12 @@ class RaidRoute(_Route):
         if not day:
             why = self._why_not("incoming raids not read from the game: no game date yet")
             return out, "; ".join(notes + ([why] if why else []))
-        if day == getattr(self, "_warned_day", None):
+        again = day == getattr(self, "_warned_day", None)
+        if again and not getattr(self, "_launched_on_us", None):
             return out, "; ".join(notes)
+        # #1569: while a raid on us is under way the game is read at every beat, not once a day:
+        # a person sees the raid's end the moment it comes, and the daily read told SOV of 491
+        # and 498 a day late in U1459T (each ended after that day's read)
         try:
             recipe = cmdchannel.raid_sweep(0, self.WARN_WINDOW, self._index(self.tag),
                                            layouts=self.layouts, allow_static=self.unproven)
@@ -1683,6 +1687,8 @@ class RaidRoute(_Route):
             out.append(projects_raids.incoming_alert(
                 self.tag, str(r["raid"]), tags.get(r["by"], "an enemy"), r["type"], where,
                 r["phase"], day))
+        if again and len(out) == saved:
+            return out, "; ".join(notes)        # a read again within the day: logged when news
         cost = getattr(ack, "line", "").split("|us=")[-1].split("|")[0]
         answer = ",".join(f"{r['raid']}:{r['phase']}" for r in found) or "none"
         notes.append(f"incoming raids read for {day}: {len(found)} detected on us, "
