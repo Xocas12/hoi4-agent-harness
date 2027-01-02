@@ -2992,8 +2992,26 @@ class WorldObserver:
         changes = getattr(self, "faction_changes", None)
         if changes:
             lines.append("  Factions since the previous save: " + "; ".join(changes[:6]))
-        return (lines + self.intent_lines(state) + self.event_lines(state)
-                + self.state_modifier_lines(state, pic))
+        # #1591: one brief is of one save. Each of these looked for a newer save again, and a save
+        # that had landed since the picture was read was parsed there and then: up to three
+        # parses in one pass of the watch, of which the last alone was of use.
+        with self._one_save():
+            return (lines + self.intent_lines(state) + self.event_lines(state)
+                    + self.state_modifier_lines(state, pic))
+
+    @contextlib.contextmanager
+    def _one_save(self):
+        """This thread's readers take the picture held: no refresh, so no newer save (#1591)."""
+        look = getattr(self, "_look", None)
+        if look is None:                # a stand-in made without __init__: as it was
+            yield
+            return
+        was = getattr(look, "on", False)
+        look.on = True
+        try:
+            yield
+        finally:
+            look.on = was
 
     def state_modifier_lines(self, state: GameState, pic=None) -> list[str]:
         """Modifiers gained or lost on the country's own states and the states across its

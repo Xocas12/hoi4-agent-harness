@@ -587,9 +587,15 @@ def _child_for(path) -> _Child | None:
         return None if _CHILD.off else _CHILD
 
 
-def _adopt(meta: dict, blobs: list):
+def _adopt(meta: dict, blobs: list, asked=None):
     """The bytes an answer was parsed from, as this process holds them from here on (savegame's
-    own read of that version of the file finds them, and their index)."""
+    own read of that version of the file finds them, and their index).
+
+    ``asked`` is what savegame held when the question was put, ``(key, bytes)``: the child sends
+    no bytes this process said it has. #1591: while the child parses (ten seconds under load),
+    another reader of the process often takes the next save, and savegame holds only the newest.
+    The answer was then thrown away and the whole save parsed again in this process's
+    interpreter, which every other thread waits for."""
     from .adapters import savegame as sg
     from .adapters import saveindex
 
@@ -601,7 +607,7 @@ def _adopt(meta: dict, blobs: list):
             if meta.get("index") and data is blobs[1]:
                 saveindex.install(data, pickle.loads(blobs[2]))
         return data
-    held = sg.held_bytes()
+    held = asked if asked is not None and asked[0] == key else sg.held_bytes()
     if key is None or held is None or held[0] != key:
         raise LookupError("the bytes this answer was read from are not held here any more")
     return held[1]
@@ -642,7 +648,7 @@ def public(path):
     try:
         meta, blobs = answer
         world = pickle.loads(blobs[0])
-        world.__dict__["_bytes"] = _adopt(meta, blobs)
+        world.__dict__["_bytes"] = _adopt(meta, blobs, held)
     except Exception as exc:  # noqa: BLE001 - an answer that cannot be taken: read here
         _failed(child, f"{type(exc).__name__}: {exc}")
         return None
@@ -671,7 +677,7 @@ def own(path, me: str, *, layer=None, also=(), division_names=None):
         return None
     try:
         meta, blobs = answer
-        data = _adopt(meta, blobs)
+        data = _adopt(meta, blobs, held)
         key = meta["key"]
         named = {"text": lambda: sg.text_of(key, data), "layer": lambda: layer,
                  "names": lambda: division_names}
