@@ -61,7 +61,8 @@ the last one and no sooner. And a read of production, requests, intelligence or 
 (:func:`recent`) takes the newest save when it was asked for after this process's last post
 that could change what the read shows and is no more than ``HOI4_SAVE_RECENT_DAYS`` game days
 old: the age is counted in the game's own time, which is what makes a picture old, and the game
-can run fast or stand still.
+can run fast or stand still. Since #1582 the save a wing or fleet order is placed by is held to
+such a limit as well (:func:`after`, ``HOI4_SAVE_ORDER_DAYS``), beside its limit in seconds.
 
 Every save asked for, and every request served by a save another one asked for, is said to the
 session's log with its purpose (``why``, which names the country), so a run's saves can be
@@ -520,6 +521,11 @@ SLOW_S = 120.0
 RECENT_DAYS_ENV, RECENT_DAYS = "HOI4_SAVE_RECENT_DAYS", 2.5
 RECENT_ENV, RECENT_S = "HOI4_SAVE_RECENT_S", 45.0
 RECENT_BLIND_S = 15.0
+#: #1582: a wing or fleet order is placed by a save asked for at most this many game days ago
+#: by the game's own hour, beside the seconds it was always held to (:func:`after`). The steady
+#: save comes every 45 s or so, which is 2.5 game days at the pace control's 200 an hour; at the
+#: war run's 636 the seconds alone let a save of 12 game days place an order.
+ORDER_DAYS_ENV, ORDER_DAYS = "HOI4_SAVE_ORDER_DAYS", 2.5
 #: ``0`` (off, no, false) here and no steady save is asked for (:func:`steady`).
 BEAT_ENV = "HOI4_SAVE_BEAT"
 #: Which posts can change what a read shows (#1572), by the kind of the route that posts. A post
@@ -691,14 +697,27 @@ def since_post(fresh_s: float = FRESH_S) -> Need:
     return Need(last.tick, last.wall, last.mono, fresh)
 
 
-def after(moment: Need | None, fresh_s: float) -> Need:
+def order_days() -> float:
+    """The age in game days up to which a save places a wing or fleet order
+    (``HOI4_SAVE_ORDER_DAYS``, #1582)."""
+    return _number(ORDER_DAYS_ENV, ORDER_DAYS)
+
+
+def after(moment: Need | None, fresh_s: float, days: float | None = None) -> Need:
     """After ``moment`` (any time, when None) and asked for at most ``fresh_s`` seconds ago:
     what a read passes that may be placed by the newest save when that one is new enough
-    (#1557: the read before a wing or fleet order)."""
-    fresh = _WALL() - fresh_s
+    (#1557: the read before a wing or fleet order). ``days`` (#1582): and at most that many
+    game days ago, while the game's hour is known (``configure(hour=...)``); a save whose own
+    game hour nobody wrote down is then new enough for ``RECENT_BLIND_S`` seconds only.
+    Without the game's hour the seconds decide alone, as before."""
+    wall = _WALL()
+    hour = game_hour() if days is not None else None
+    since, blind = float("-inf"), float("-inf")
+    if hour is not None:
+        since, blind = hour - 24.0 * days, wall - RECENT_BLIND_S
     if moment is None:
-        return Need(0, float("-inf"), float("-inf"), fresh)
-    return Need(moment.tick, moment.wall, moment.mono, fresh)
+        return Need(0, float("-inf"), float("-inf"), wall - fresh_s, since, blind)
+    return Need(moment.tick, moment.wall, moment.mono, wall - fresh_s, since, blind)
 
 
 def shared_age(saved: Saved) -> float | None:

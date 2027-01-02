@@ -16,7 +16,8 @@ What these tests hold the change to, clause by clause of the issue:
     ago than one gap and 30 s, the answer names the save's date, and in any other case a save is
     asked for at once; an order refused as such a save placed it (by what the save shows, or by
     the game's own check) is placed once more, by a save asked for at once, and the answer says
-    so;
+    so (#1582: after the game's own check only when the command carries a value read from the
+    save, and the mark is each unit's own: tests/test_1582_order_saves.py);
 (c) the claim and the AI filter's list do not wait for a save, and the save after a deploy is
     asked for at once as before;
 (d) any other order is read back by the standing pass from the next save asked for after its
@@ -64,6 +65,10 @@ from test_1503_deployed_wing_held import save as usa_save
 from test_baked_chat import World
 
 REBASE = {"name": "wing_order", "arguments": {"action": "rebase", "wing": 28, "base": 9}}
+AREA = {"name": "fleet_order", "arguments": {"action": "set_regions", "task_force": 7156,
+                                             "region": 30}}
+MORE = {"name": "fleet_order", "arguments": {"action": "add_region", "task_force": 7156,
+                                             "region": 44}}
 WAITS = "waiting for the next save is not a failure"
 
 
@@ -423,31 +428,35 @@ def test_1557_an_order_a_save_of_now_does_not_allow_either_is_refused_and_says_b
 
 def test_1557_an_order_the_game_refuses_as_an_older_save_placed_it_is_placed_once_more(
         tmp_path, monkeypatch):
+    """#1582: the order is a fleet's area, whose command names the fleet the save has the task
+    force in. A command that carries nothing read from the save is the same by any save and is
+    not posted a second time (tests/test_1582_order_saves.py)."""
     rig = _made_up(monkeypatch, Picky(tmp_path))
     r = route(rig)
     with acting(G._Process()):
         ask(rig)
     rig.sleep(30.0)
     rig.refusals = 1
-    got = r(MISSION)
-    assert got.ok and len(rig.asked) == 2 and rig.mission == 4 and rig.refusals == 0
+    got = r(AREA)
+    assert got.ok and len(rig.asked) == 2 and rig.refusals == 0
+    assert [command for _at, command in rig.commands] == ["CNavalMissionSetRegionsCommand"]
     assert re.search(r"placed by a save asked for just now \(before that, placed by the save of "
                      r"1941\.6\.1\.12 \(asked for 3\d s ago\), the game's own check refused it "
                      r"\(the game says: the wing is in combat\)\)", got.text)
-    assert ("wing", 28, "mission") in r.book.claims
+    assert r.book.claims["task_force", 7156, "has_region"].check == ("has_region", 30)
     # refused both times: said as refused, and nothing is claimed
     with acting(G._Process()):
         ask(rig)
     rig.refusals = 2
-    got = r(NIGHT)
-    assert not got.ok and got.guard and len(rig.asked) == 4 and rig.period == 2
+    got = r(MORE)
+    assert not got.ok and got.guard and len(rig.asked) == 4 and len(rig.commands) == 1
     assert "refused by the game's own check (the game says: the wing is in combat)" in got.text
     assert "; a save asked for just now did not change that (before that, placed by the save of" in got.text
-    assert ("wing", 28, "period") not in r.book.claims
+    assert r.book.claims["task_force", 7156, "has_region"].check == ("has_region", 30)
     # placed by a save it asked for itself, it is refused as before: not tried twice
     rig.sleep(G.every() + G.FRESH_S + 1.0)
     rig.refusals = 1
-    got = r(NIGHT)
+    got = r(MORE)
     assert not got.ok and len(rig.asked) == 5 and "before that" not in got.text and rig.refusals == 0
 
 

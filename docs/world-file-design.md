@@ -630,7 +630,8 @@ measure; nothing here was timed beside a game.
   over what the save shows (`airnavy_cmd.as_ordered`), so the orders of one answer are placed
   by one save; in any other case a save is asked for at once. An order refused as such an
   older save placed it is placed once more by a save asked for at once, and the answer says
-  so. The unit is claimed and on the AI filter's list from the post. A deploy and a split
+  so (#1582 narrowed both rules: a mark per unit, and a second placement only where a newer
+  save can change the command; see below). The unit is claimed and on the AI filter's list from the post. A deploy and a split
   ask for a save at once before the order and after it: the wing they make is told from the
   others by what the save before the order shows, and only a save has its number. Every other
   order is read back by the standing pass (`standing-<TAG>`) from the next save asked for
@@ -684,6 +685,35 @@ measure; nothing here was timed beside a game.
   requests under these rules gives 52 saves per 30 minutes where the run had 59.5, and 46
   without its 26 wing-order repeats: the rest are the order routes' own saves, and nothing
   of this has run beside a game yet.
+* An order asks for a save only over its own units (#1582, `deskcmd.AirNavyRoute`,
+  `airnavy_cmd.touches`). The first trial with the steady save (U1573B: four LLM countries,
+  273 game days an hour) asked for 103 saves in 30 minutes, 53 of them before a wing or
+  fleet order and 28 to place an order a second time, and the steady save came twice: the
+  orders' saves had used its budget up. Two rules of #1557 did that. One mark for the whole
+  route made the newest save too old for every later order after any rebase, fleet area or
+  release, whatever unit the order named. And an order the game's own check refused was
+  placed again by a save of now, although 14 of the 15 such orders of the trial before
+  (U1573A) posted the same command for the same units the second time. Now the route keeps
+  a mark per unit (a wing, a task force, and for an area or a home base order the fleet of
+  the named task force). An order is placed by the newest save unless that one was asked
+  for before the route's last post on a unit the order names that no claim carries, or
+  longer ago than one gap and 30 s, or more than `HOI4_SAVE_ORDER_DAYS` game days (2.5) ago
+  by the game's own hour: at the speeds of these trials 71 s are 4 to 5 game days, and in
+  the war run of 01-02 they were 12. An order sent and not answered, and one posted in two
+  halves of which the second failed, mark their units as well. After the game's own check
+  refuses an order that another request's save placed, a save of now follows only when the
+  command carries a value read from the save, which is the fleet an area or a home base
+  order names (`airnavy_cmd.from_save`); for every other command the answer says that a
+  save of now would post the same order. A refusal of the order's own words (`Fixed`) asks
+  for no save; a refusal by what the save shows is still tried once more by a save of now.
+  A deploy and a split ask as before. Replayed order by order from the run's journal (the
+  same replay under the rules before gives 107 saves where U1573B had 106), these rules
+  give 68 saves per 30 minutes for U1573B's requests where the rules before give 105, and
+  51 for U1573A's where they give 72. No order waits longer at the median and none more
+  than 3.4 s longer; the save an order is placed by is 0.6 game days old at the median and
+  2.5 at the oldest. What is left is mostly not this route's: the reads of production and
+  intelligence after the country's own posts, the deploys, and the steady save. Nothing of
+  this has run beside a game yet.
 * The lines say where the time went. The build line ends with the seconds of each part (`log`,
   `own save`, `public read`, `public save`, `render`, `write`) and the log passes since the
   last line: how many, their seconds, the ticks whose pass was held back, the passes asked
