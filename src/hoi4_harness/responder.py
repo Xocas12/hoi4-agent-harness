@@ -2238,12 +2238,54 @@ class Responder:
         # game day is logged there is nothing to read for (W1b read one "1936-01-01")
         date = (log_date(self._game_log()) if self._game_log() else None) \
             or getattr(self, "_log_date_seen", None)
+        route = getattr(sweep, "__self__", sweep)      # the RaidRoute the read is a method of
+        before = getattr(route, "_warned_day", None)
+        began = time.monotonic()
         alerts, note = sweep(date)
+        took = time.monotonic() - began
         if note:
             self._log(f"responder {self.tag}: {note}")
+        gap = self._raid_gap(before, getattr(route, "_warned_day", None), began, took,
+                             getattr(route, "post_s", None))
+        if gap:
+            self._log(f"responder {self.tag}: {gap}")
         woke = self.fast_wake(alerts) if alerts else []
+        warn = time.monotonic()
         self.raid_warn_tick()
+        self._raid_last = (began, took, time.monotonic() - warn)
         return woke
+
+    def _raid_gap(self, before: str | None, after: str | None, began: float, took: float,
+                  post_s: float | None) -> str:
+        """#1610: U1599A missed the daily read of the raids on 2 or 3 game days per seat in the
+        opening weeks (270 game days an hour, 13 s a day, while tree builds took up to 117 s),
+        and the log could not say why. When a read follows the last one by more than a game day,
+        the line says which days went unread and where the time went: since the last read began,
+        what that one took (the game's answer within it, and the save read after it), and how
+        late this thread woke from its RAID_SWEEP_S wait (a thread that wakes late did not get to
+        run: the process was busy elsewhere)."""
+        if not before or not after or after <= before:
+            return ""
+        from . import game_calendar
+
+        try:
+            days = game_calendar.days_between(before, after) - 1
+        except (TypeError, ValueError):
+            return ""
+        if days < 1:
+            return ""
+        first, last = game_calendar.add_days(before, 1), game_calendar.add_days(after, -1)
+        missed = first if days == 1 else f"{first} to {last}"
+        prev = getattr(self, "_raid_last", None)
+        since = f"{began - prev[0]:.1f} s" if prev else "?"
+        then = (f"it took {prev[1]:.1f} s, and the save read after it {prev[2]:.1f} s"
+                if prev else "no read before it in this process")
+        late = getattr(self, "_raid_woke_late", None)
+        return (f"incoming raids: {days} game day(s) not read ({missed}): the last read began "
+                f"{since} before this one ({then}); this one took {took:.1f} s"
+                + (f", the game's answer {post_s:.1f} s of it" if post_s is not None else "")
+                + (f"; this thread woke {late:.1f} s late from its {RAID_SWEEP_S:.0f} s wait"
+                   if late is not None else ""))
 
     def start_raid_sweep(self) -> Responder:
         """#1502 W1b: the raidsweep thread (``raidsweep-<TAG>``): every RAID_SWEEP_S, the game's
@@ -2256,7 +2298,11 @@ class Responder:
             return self
 
         def run() -> None:
-            while not self._stopping.wait(RAID_SWEEP_S):
+            while True:
+                slept = time.monotonic()
+                if self._stopping.wait(RAID_SWEEP_S):
+                    break
+                self._raid_woke_late = max(0.0, time.monotonic() - slept - RAID_SWEEP_S)
                 try:
                     self.raid_sweep_once()
                 except Exception as exc:  # noqa: BLE001 - the read must never kill its thread
