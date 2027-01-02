@@ -283,7 +283,7 @@ def test_1503_the_order_answers_with_the_wing_and_the_filter_holds_it(index):
     assert "give it its mission and region yourself" in got.text
     assert r.held_units() == [("wing", 1290)]
     assert r.filter_handles() == [anc.WING_TYPE | 1290 << 32]
-    assert "may not order: wing 1290" in r.keep_filter()
+    assert any("may not order: wing 1290" in x for x in log)         # sent in the call (#1519)
     assert game.lists()[-1] == [anc.WING_TYPE | 1290 << 32]
     assert any("deployed onto air base 283" in x and "wing 1290" in x for x in log)
     view = " ".join(anc.filter_text(r))
