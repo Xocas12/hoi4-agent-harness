@@ -333,7 +333,7 @@ _MEMO_TEXTS = 1
 #: What keep_several keeps: the memos of this many texts, and the brace indexes of this many
 #: (a save can have two texts, its CRLFs kept or not).
 SEVERAL_MEMOS = 4
-SEVERAL_INDEXES = 6
+SEVERAL_INDEXES = 4
 #: With less than this left for the processes to ask for (start_warmup.free_commit_mb), one
 #: save's are kept again, for the rest of the session.
 SEVERAL_COMMIT_MB = 8192

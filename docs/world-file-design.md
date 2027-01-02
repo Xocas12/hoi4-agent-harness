@@ -554,7 +554,7 @@ measure; nothing here was timed beside a game.
   which says whose save turn it ran beside.
 * Where nobody plays and the responders take no save turns (16 logical processors, 8 GB free),
   a process keeps what it worked out over the last 4 texts of saves and the brace indexes of
-  the last 6 (a save has up to two texts), not of one save (#1592, `savegame.keep_several`):
+  the last 4 (a save has up to two texts), not of one save (#1592, `savegame.keep_several`):
   its pages, its save pass and an order's read are then often on three different saves. Under
   8 GB of memory left to ask for it goes back to one save's for the rest of the session, and
   says so. With a person playing it keeps one save's, as since #1418.

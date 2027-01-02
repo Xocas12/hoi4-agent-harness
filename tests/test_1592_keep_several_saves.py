@@ -86,7 +86,7 @@ def test_1592_a_memo_made_while_another_text_was_asked_about_is_kept_with_its_ow
 
 
 @pytest.mark.skipif(np is None, reason="the save index needs numpy")
-def test_1592_the_indexes_of_three_saves_are_kept_and_no_more():
+def test_1592_the_indexes_of_two_saves_are_kept_and_no_more():
     sg.keep_several()
     body = b'a={\r\n\tb="c"\r\n}\r\n' * (saveindex.MIN_SIZE // 13 + 10)
     texts = []
@@ -96,8 +96,8 @@ def test_1592_the_indexes_of_three_saves_are_kept_and_no_more():
             text = (data.replace(b"\r\n", b"\n") if crlf else data).decode()
             saveindex.adopt(text, data, crlf=crlf, multibyte=True)
             texts.append(text)
-    assert all(saveindex.of(text) is not None for text in texts[-6:])
-    assert all(saveindex.of(text) is None for text in texts[:-6])
+    assert all(saveindex.of(text) is not None for text in texts[-4:])
+    assert all(saveindex.of(text) is None for text in texts[:-4])
 
 
 def test_1592_when_memory_runs_short_one_save_is_kept_again_and_it_is_said_once(monkeypatch):
