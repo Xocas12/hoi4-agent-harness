@@ -56,8 +56,9 @@ def test_1575_no_slot_stays_taken_by_a_finished_turn_with_real_processes(tmp_pat
         assert all(p.read_text() == "0" for p in done)     # no turn gave up waiting
     finally:
         for k in kids:
-            k.stdin.close()
+            k.kill()
             k.wait(30)
+            k.stdin.close()
 
 
 def test_1575_a_killed_process_frees_its_slot_at_once(tmp_path):
