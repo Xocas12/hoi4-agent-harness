@@ -2834,6 +2834,7 @@ class WorldFile:
         with self._lock:
             if self._last is not None and self._last[0] is src and src.alerts != kept:
                 self._write_index()
+                report.index_chars = len(self._texts[INDEX])
         # (where a detector handed the turn on, another thread's build may have been written
         # meanwhile: its pages are the newer ones, and are not put back to this build's)
         if self.pages == "after" and self._last is not None and self._last[0] is src:
@@ -2864,6 +2865,7 @@ class WorldFile:
                 # added once, with its own date.
                 self.alerts = newest.alerts = _with_late(self.alerts, found)
                 self._write_index()
+                self.last.index_chars = len(self._texts[INDEX])
             else:
                 self._late_alerts = _with_late(self._late_alerts, found)    # its run is not over
         self.alert_runs.append(AlertRun(report.generation, src.date, src.save_date,
