@@ -1388,7 +1388,7 @@ def _baked_chat(args, tag, person, player, llm_tags, plan, channel, mod_dir, run
     news.read()                                   # start from now: old lines are not news
     if sight is not None:
         news.events = sight.own.events
-        _save_turn(args, tag, sight, say)
+        _save_turn(args, tag, sight, say, at_once=person is None)
         sight.start()
     elif getattr(channel, "index", None) is not None:
         # No sight (no Documents folder): the event titles still come from the game files, so a
@@ -1428,6 +1428,8 @@ def _baked_chat(args, tag, person, player, llm_tags, plan, channel, mod_dir, run
                                                                               tag, say),
                           profile=profile, base_ai=_base_name(mods),
                           command_dll=_command_link(args, run_dir, user, say) is not None)
+    if getattr(args, "_slots", None) is not None:
+        args._slots.mark = responder.mark       # every wait for a slot, in the timeline (#1575)
     responder.clock_sweep = held.sweep
     responder.command_gate = getattr(_command_link(args, run_dir, user, say), "gate", None)
     if user is not None:      # every harness save puts a person's own autosave back (#1090)
@@ -1437,10 +1439,15 @@ def _baked_chat(args, tag, person, player, llm_tags, plan, channel, mod_dir, run
         # that can wait is not asked for while a country's hold has the game paused. Its own
         # name: ``link`` is the LiveLink the delivery reads its session from (#1564)
         cmd_link = _command_link(args, run_dir, user, say)
+        from .watch import log_hour
+
         save_guard.configure(Path(user) / "save games" / "autosave.hoi4", person=person is not None,
                              log=lambda line: say(f"responder {tag}: {line}"),
                              holds=cmd_link.pid_files[0].parent / "clock" if cmd_link is not None
-                             else None)
+                             else None,
+                             # #1572: a save's age is counted in game days as well
+                             hour=lambda: log_hour(Path(user) / "logs" / "game.log"))
+        _steady_save(responder, cmd_link, tag, person)
     responder.fresh_save = _fresh_save(args, person, run_dir, user, sight, say)     # #1082
     from .responder import GATHER_WAR_ENV, gather_from_env
 
@@ -1468,6 +1475,8 @@ def _baked_chat(args, tag, person, player, llm_tags, plan, channel, mod_dir, run
         responder.desk_routes = desk.routes     # a rig's order file goes the desk's way (#1222)
     clock.mark("decision desk")
     responder.start_perception()
+    responder.pacer = _pacer_setup(args, tag, person, responder, getattr(held, "game", None),
+                                   run_dir, user, game_log, say)
     # #361: the chat turn on its own thread, so a reply never waits for a long tick.
     responder.start_chat()
     clock.mark("chat thread")
@@ -1486,17 +1495,62 @@ def _cache_stats() -> dict:
     return gencache.stats()
 
 
-def _save_turn(args, tag: str, sight, say) -> None:
+def _save_turn(args, tag: str, sight, say, at_once: bool = False) -> None:
     """#1173: one save pass at a time among the session's responders (save_turn.py). The
     turn's file sits in the session's folder, beside the pid file every responder of a play-ai
-    session is given; a responder started without one has nobody to take turns with."""
+    session is given; a responder started without one has nobody to take turns with.
+
+    #1572, ``at_once`` (nobody plays): on a PC with save_turn.AT_ONCE_CPUS logical processors
+    and save_turn.AT_ONCE_FREE_MB of memory free the responders take no turns: each reads a new
+    save when it sees it. ``HOI4_SAVE_TURN_WAIT`` set to anything decides instead; the turns
+    taken then are given back as soon as the two parses are done. With a person playing
+    nothing changes."""
     from . import save_turn
 
     pid_files = [Path(p) for p in getattr(args, "pid_files", None) or ()]
     watch = getattr(sight, "watch", None)
     if not pid_files or watch is None:
         return
+    if at_once and not (os.environ.get(save_turn.WAIT_ENV) or "").strip() and save_turn.at_once():
+        say(f"save turn {tag}: none taken: nobody plays and this PC has {os.cpu_count()} logical "
+            f"processors and over {save_turn.AT_ONCE_FREE_MB} MB of memory free, so every responder "
+            f"reads a new save when it sees it ({save_turn.WAIT_ENV}=60 brings the turns back)")
+        if (os.environ.get("HOI4_SHARED_PARSE") or "1").strip().lower() not in ("0", "off", "no", "false"):
+            # #1591: and the half of a save that is the same for all of them is parsed once
+            from . import save_worker
+
+            save_worker.share(pid_files[0].parent, lambda line: say(f"{tag} {line}"))
+        from .adapters import savegame
+
+        savegame.keep_several(lambda line: say(f"{tag} {line}"))    # #1592: it has the memory too
+        return
     watch.turn = save_turn.Turn(pid_files[0].parent / save_turn.FILE, tag, log=say)
+    watch.give_early = bool(at_once)        # #1572, nobody plays: on after the parses
+
+
+def _steady_save(responder, link, tag: str, person: str | None) -> None:
+    """#1572: with nobody playing, this responder keeps the session's steady save going with
+    the others (save_guard.steady): one save for every country's sections, asked for by
+    whichever responder finds it due. Never with a person playing, nor without the command
+    DLL. ``responder.steady_save`` stops it: set when the responder ends (_run_responder),
+    so a responder that is closing asks for no more saves and the others carry on."""
+    from . import cmdchannel, save_guard
+
+    if person is not None or link is None:
+        # #1588: the log says that there is none, and why
+        save_guard.not_steady("a person plays a country" if person is not None
+                              else "this session has no command DLL to ask through")
+        return
+
+    def channel():
+        got = link.channel()
+        if got is None:
+            raise cmdchannel.NotReady("the command DLL is not in the game")
+        return got
+
+    responder.steady_save = save_guard.start_steady(
+        lambda: channel().post_wait(cmdchannel.recipe_for("CAutosave", flag=1), 10.0),
+        f"the steady save for every country's sections (asked for by {tag})")
 
 
 def _run_responder(responder, run_dir: Path, say, *, desk=None, link=None, tick_s: float) -> int:
@@ -1508,6 +1562,31 @@ def _run_responder(responder, run_dir: Path, say, *, desk=None, link=None, tick_
 
     quit_file = Path(run_dir) / QUIT_FILE
     quit_file.unlink(missing_ok=True)             # an earlier session's ask is not this one's
+    ended = threading.Event()
+
+    def _refuse_turns() -> None:
+        # #1607: U1599A's ENG ran a diplomacy turn 19 s after the ask to stop and started a new
+        # planning session: from the ask on, no model turn starts in this seat's process
+        from .agent.llm import claude_session
+
+        if not claude_session.turns_refused():
+            claude_session.refuse_new_turns("play-ai asked this seat to stop")
+            say("chat: asked to stop: no new model turn starts in this seat (#1607)")
+
+    def watch_quit() -> None:
+        # #1585: the ask to stop hands the units back at once, even while a turn holds the tick
+        while not ended.wait(0.5):
+            if quit_file.exists():
+                _refuse_turns()
+                hand_back = getattr(responder, "hand_back", None)
+                if hand_back is not None:
+                    try:
+                        hand_back()
+                    except Exception as exc:  # noqa: BLE001 - close() tries again
+                        say(f"chat: the hand-back at the stop: {type(exc).__name__}: {exc}")
+                return
+
+    threading.Thread(target=watch_quit, name="quit-watch", daemon=True).start()
     try:
         responder.start_leases()                  # #1458: the DLL's leases do not wait for a tick
         while True:
@@ -1526,6 +1605,11 @@ def _run_responder(responder, run_dir: Path, say, *, desk=None, link=None, tick_
     except KeyboardInterrupt:
         return 0
     finally:
+        ended.set()
+        _refuse_turns()
+        steady = getattr(responder, "steady_save", None)
+        if steady is not None:
+            steady.set()                          # #1572: the others keep the steady save going
         if desk is not None:
             desk.stop()
         responder.close()
@@ -1690,6 +1774,21 @@ def _pause_args(parser) -> None:
                              "pause= in --control / HOI4_CONTROL")
     parser.add_argument("--clock-hold", dest="clock_hold", choices=pausing.CHOICES, default=None,
                         help="the older name of --pause")
+    _pace_arg(parser)
+
+
+def _pace_arg(parser) -> None:
+    """``--pace`` (#1567, pacer.py)."""
+    from . import pacer
+
+    parser.add_argument("--pace", dest="pace", choices=pacer.MODES, default=None,
+                        help="auto (the default): with nobody playing a country, the harness lowers "
+                             "the game speed while an LLM country is behind (its picture of the "
+                             "world too old, a planning turn waiting too long) and raises it again "
+                             "once all keep up; only for short stretches to one under "
+                             f"{pacer.FLOOR:g} game days an hour on this PC, and never with a person "
+                             "in the game. off: it never changes the speed by itself. Also pace= in "
+                             "--control / HOI4_CONTROL (docs/control-levels.md)")
 
 
 def _fresh_save_args(parser) -> None:
@@ -1819,6 +1918,31 @@ def _clock_setup(args, tag: str, person: str | None, run_dir: Path, user: Path |
         peek=peek,
         desk=lambda mark=None: game_clock.ClockHold(game, f"{name}-desk", folder, mode=mode, log=say,
                                                     mark=mark))
+
+
+def _pacer_setup(args, tag: str, person: str | None, responder, game, run_dir: Path,
+                 user: Path | None, game_log, say):
+    """The responder's part in the pace of an unattended game (#1567, pacer.py), started; None when
+    the setting is off, a person plays, or the harness does not own the clock."""
+    from . import clock as game_clock
+    from . import pacer
+
+    try:
+        setting = pacer.setting(args, getattr(args, "_profile", None))
+    except ValueError as exc:
+        say(f"pace: {exc}; the speed is left alone")
+        return None
+    if setting == pacer.OFF or person or game is None or game.owner != game_clock.HARNESS:
+        say("pace: the harness never changes the game speed by itself ("
+            + ("pace=off" if setting == pacer.OFF else "a person is in the game" if person
+               else "the clock is not the harness's") + ")")
+        return None
+    _clock, folder, link = _clock_parts(args, tag, person, run_dir, user, say)
+    say(pacer.describe(setting))
+    # its own clock, with a short wait: a tick without an answer is left out, never waited for
+    mine = game_clock.Clock(link.channel, game.owner, game=lambda: link.pid, timeout=1.5)
+    return pacer.Pacer(mine, folder, tag, pacer.Seat(responder), lambda: pacer.log_hour(game_log),
+                       log=say, mark=responder.mark).start()
 
 
 def _clock_parts(args, tag: str, person: str | None, run_dir: Path, user: Path | None, say):
@@ -2499,6 +2623,9 @@ def cmd_play_ai(args: argparse.Namespace) -> int:
     except ValueError as exc:
         print(f"Cannot start: {exc}", file=sys.stderr)
         return 1
+    from . import pacer
+
+    pace_setting = pacer.setting(args, profile)
     hold = pausing.hold_mode(pause_setting, bool(me))
     allow = pausing.tool(pause_setting, bool(me), profile.levels.get("timing"))
     llm_clock = {pausing.TOOL_NONE: "the LLM countries have no clock tool",
@@ -2515,6 +2642,8 @@ def cmd_play_ai(args: argparse.Namespace) -> int:
     elif owner == game_clock.HARNESS and dll_on:
         print(f"The game clock is the harness's (pause={pause_setting}): the harness never pauses "
               f"the game, and {llm_clock}.")
+    if owner == game_clock.HARNESS and dll_on:
+        print(pacer.describe(pace_setting))
     elif dll_on:
         print("The game clock is yours: the harness does not pause the game or change its speed.")
     elif owner == game_clock.HARNESS:
@@ -2545,7 +2674,7 @@ def cmd_play_ai(args: argparse.Namespace) -> int:
                                    # plans; a path or none is passed as it is
                                    command_dll=(command_dll if command_dll.asked == "build"
                                                 else command_dll.result()),
-                                   clock_hold=hold, pause=pause_setting,
+                                   clock_hold=hold, pause=pause_setting, pace=pace_setting,
                                    command_route=",".join(profile.route_words()) or None,
                                    control=profile.text(),
                                    continue_save=getattr(args, "continue_save", None),
@@ -2576,10 +2705,12 @@ def cmd_control(args: argparse.Namespace) -> int:
     import dataclasses
 
     from . import control_profile as CP
-    from . import paths, pausing
+    from . import pacer, paths, pausing
 
     try:
         profile = _control_profile(args)
+        if getattr(args, "pace", None):
+            profile = dataclasses.replace(profile, pace=pacer.word(args.pace))
         if getattr(args, "pause", None):
             profile = dataclasses.replace(profile, pause=pausing.word(args.pause))
     except (CP.ControlError, ValueError) as exc:
@@ -2590,7 +2721,7 @@ def cmd_control(args: argparse.Namespace) -> int:
         print(json.dumps({"preset": profile.preset, "levels": dict(profile.levels),
                           "unproven": sorted(profile.unproven), "unpaired": profile.unpaired,
                           "route_words": profile.route_words(), "decide": profile.decide(),
-                          "pause": profile.pause,
+                          "pause": profile.pause, "pace": profile.pace,
                           "pausing": {who: {"harness_hold": pausing.hold_mode(profile.pause, person),
                                             "llm_clock": pausing.tool(profile.pause, person, timing)}
                                       for who, person in (("no_person", False), ("person", True))}},
@@ -2623,7 +2754,13 @@ def cmd_clock(args: argparse.Namespace) -> int:
         elif args.what == "speed":
             if args.speed is None:
                 raise game_clock.ClockRefused("speed needs a number, 1 to 5")
-            clock.set_speed(args.speed)
+            from .pacer import asked
+
+            folder = Path(args.run) / "clock"
+            folder.mkdir(parents=True, exist_ok=True)
+            with game_clock._DirLock(folder / "lock"):
+                clock.set_speed(args.speed)
+                asked(folder, args.speed, command=True)     # the pacer's top speed (#1567)
             print(f"speed {args.speed}")
         elif args.what == "save":
             clock.save()
@@ -4629,6 +4766,9 @@ def build_parser() -> argparse.ArgumentParser:
                                 "(default: found); only read")
     control_p.add_argument("--pause", dest="pause", default=None, metavar="MODE",
                            help="who may pause the game: auto, off, urgent, own, all, slow (#854)")
+    control_p.add_argument("--pace", dest="pace", default=None, metavar="MODE",
+                           help="whether the harness slows a game its LLM countries cannot follow: "
+                                "auto, off (#1567)")
     control_p.add_argument("--json", action="store_true", help="the profile as JSON")
     control_p.set_defaults(func=cmd_control)
 

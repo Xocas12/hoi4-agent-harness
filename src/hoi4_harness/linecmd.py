@@ -26,7 +26,7 @@ from pathlib import Path
 
 from . import hooks
 from . import industry_save as save
-from .deskcmd import SAVE, SAVE_WAIT_S, EventRoute, Refused, _Route, parsing
+from .deskcmd import SAVE, SAVE_WAIT_S, EventRoute, Refused, _Route, parsing, save_for, shared_save
 from .prodcmd import NotNow, _day
 
 FACTORIES = "CAddProductionLineFactoriesCommand"
@@ -197,12 +197,20 @@ class LineRoute(_Route):
         args = dict((order or {}).get("arguments") or {})
         try:
             channel = self._ready()
-            text = self._save(channel)
-            with parsing(self.tag):
-                industry = save.read(text, self.tag)
-            if industry.production is None:
-                raise NotNow(f"the save has no production for {self.tag}")
-            values, words, keep = plan(name, args, industry, self.tag, self.index)
+            for again in (False, True):
+                text = save_for(self, channel, fresh=again)
+                with parsing(self.tag):
+                    industry = save.read(text, self.tag)
+                try:
+                    if industry.production is None:
+                        raise NotNow(f"the save has no production for {self.tag}")
+                    values, words, keep = plan(name, args, industry, self.tag, self.index)
+                    break
+                except (Refused, NotNow):
+                    # #1572: placed by a save another read had asked for, and not allowed as
+                    # that one shows the lines: once more, by a save asked for now
+                    if again or not shared_save(self):
+                        raise
             ack = self._post(channel, ORDERS[name], **values)
         except Refused as exc:
             self._log(f"lines {self.tag}: {name}: {exc}; nothing posted")

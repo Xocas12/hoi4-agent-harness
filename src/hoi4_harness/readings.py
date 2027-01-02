@@ -78,6 +78,7 @@ def kept(text: str, name: str, make, *values, objects: tuple = ()):
     if (held is not None and len(held[0]) == len(objects)
             and all(mine is theirs for mine, theirs in zip(held[0], objects, strict=True))):
         COUNTS["kept"] += 1
+        of.ident = id(text)          # the text it is asked of lives: _keep goes by it
         return copy.deepcopy(held[1])
     answer = make()
     COUNTS["read"] += 1
@@ -96,6 +97,112 @@ def kept(text: str, name: str, make, *values, objects: tuple = ()):
     return answer
 
 
+def of_text(text: str, me: str) -> dict:
+    """``{(name, values): answer}`` of the readings that need a save's text and the country's tag
+    and nothing else: what the detectors ask ``kept`` or ``sent`` for, made by the save worker's
+    child for its responder (#1591). One that raises is left out; the detector meets the error."""
+    from . import (
+        air_idle_alert,
+        air_navy,
+        armies_view,
+        dlc_page,
+        espionage,
+        outdated_alert,
+        projects_raids,
+    )
+
+    out = {}
+    for name, read in (("air_idle_alert.reserve_planes", air_idle_alert.reserve_planes),
+                       ("air_idle_alert.idle_wings", air_idle_alert.idle_wings),
+                       ("outdated_alert.outdated_lines", outdated_alert.outdated_lines),
+                       ("projects_raids.bomb_stock", projects_raids.bomb_stock),
+                       ("dlc_page.facts", dlc_page.facts),
+                       ("espionage.picture", espionage.picture_to_send),
+                       ("armies_view.empty_plans", armies_view.empty_plans_of)):
+        try:
+            out[(name, (me,))] = read(text, me)
+        except Exception:  # noqa: BLE001
+            continue
+    try:                                 # one for all: the pages and the detectors share it
+        out[("air_navy.picture", ())] = air_navy.picture_to_send(text, me)
+    except Exception:  # noqa: BLE001
+        pass
+    return out
+
+
+def sent(text: str, name: str, *values):
+    """The save worker's answer ``name`` for ``text`` (of_text), or None when there is none: a
+    detector then reads the text. It is the kept object itself, for a reading that adds what
+    the worker does not have (the game's files, the sides of a war): it must not be changed."""
+    if not text or not on():
+        return None
+    with _LOCK:
+        of = _KEPT.get(mark(text))
+        held = of.facts.get((name, values)) if of is not None else None
+    return held[1] if held is not None else None
+
+
+def let_go() -> None:
+    """In the save worker's child, after of_text: nothing read of the text stays."""
+    from . import air_navy, dlc_page, domain_glue
+
+    hooks.settle_texts()
+    air_navy._BLOCKS.clear()
+    domain_glue._BLOCKS.clear()
+    dlc_page._PER_SAVE.update(key=None, v={})
+
+
+#: The newest saves whose text was decoded here, and the newest the save worker sent readings
+#: of, each by the watch's mark of it: whichever comes second brings the two together. Two of
+#: each: a catch-up read is a save ahead of the watch, and the two come in any order.
+_NEWEST = 2
+_TEXT_IS: dict[tuple, tuple] = {}                # mark of the save -> ((length, hash), id)
+_SENT: dict[tuple, dict] = {}                    # mark of the save -> of_text's answer
+
+
+def text_is(save: tuple, text: str) -> None:
+    """The detectors' text of the save the watch marks ``save``. They read it with the line ends
+    the game wrote, so the worker's readings are of that form too (save_worker._op_readings)."""
+    if not text or not on():
+        return
+    at = mark(text)
+    with _LOCK:
+        _put(_TEXT_IS, save, (at, id(text)))
+        found = _SENT.get(save)
+    if found is not None:
+        _take(at, id(text), found)
+
+
+def take(save: tuple, found: dict) -> None:
+    """Keep ``found`` (of_text, made in another process) for the save marked ``save`` as if it
+    were read here."""
+    with _LOCK:
+        _put(_SENT, save, found)
+        named = _TEXT_IS.get(save)
+    if named is not None:
+        _take(*named, found)
+
+
+def _put(newest: dict, save: tuple, what) -> None:
+    newest.pop(save, None)
+    newest[save] = what
+    while len(newest) > _NEWEST:
+        newest.pop(next(iter(newest)))
+
+
+def _take(at: tuple, ident: int, found: dict) -> None:
+    if not on():
+        return
+    with _LOCK:
+        of = _KEPT.get(at)
+        if of is None:
+            while len(_KEPT) >= TEXTS_KEPT:
+                _KEPT.pop(next(iter(_KEPT)), None)
+            of = _KEPT[at] = _Of(ident)
+        for key, answer in found.items():
+            of.facts.setdefault(key, ((), answer))
+
+
 def texts_kept() -> int:
     """How many texts have readings here now."""
     with _LOCK:
@@ -106,6 +213,8 @@ def forget() -> None:
     """Let every reading go (a test starts from nothing)."""
     with _LOCK:
         _KEPT.clear()
+        _TEXT_IS.clear()
+        _SENT.clear()
 
 
 @hooks.by_text

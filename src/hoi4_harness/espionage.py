@@ -60,7 +60,7 @@ from __future__ import annotations
 import hashlib
 import json
 import re
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 from . import hooks
@@ -217,16 +217,22 @@ def cipher_need(index, upgrades: dict | None) -> float | None:
     return CRYPTO_BASE + CRYPTO_STEP * round(strength)
 
 
-def cipher_needs(text: str, index):
-    """``tag -> cipher_need`` of the countries in a text save."""
+def agency_upgrades(text: str):
+    """``tag -> the upgrades of its agency`` (None without any) in a text save."""
     from .savescan import SaveScan
 
     scan = SaveScan(text)
 
-    def need(tag: str) -> float | None:
+    def upgrades(tag: str) -> dict | None:
         ups = (scan.country(tag, "intelligence_agency") or {}).get("upgrades")
-        return cipher_need(index, ups if isinstance(ups, dict) else None)
-    return need
+        return ups if isinstance(ups, dict) else None
+    return upgrades
+
+
+def cipher_needs(text: str, index):
+    """``tag -> cipher_need`` of the countries in a text save."""
+    upgrades = agency_upgrades(text)
+    return lambda tag: cipher_need(index, upgrades(tag))
 
 
 def catalog(index) -> Catalog:
@@ -1391,19 +1397,21 @@ def read_ledger(block: dict, order: list[str], me: str) -> dict[str, dict[str, f
     return out
 
 
-def read_agency(block: dict, need=lambda tag: None) -> dict:
+def cipher_targets(block: dict) -> list[dict]:
+    """The countries whose ciphers the agency of the save block ``block`` has worked on."""
     agency = block.get("intelligence_agency")
-    if not isinstance(agency, dict):
-        return {"founded": False}
-    upgrades = {k: int(_f(v)) for k, v in (agency.get("upgrades") or {}).items() if _f(v)}
-    crypto = agency.get("cryptology") if isinstance(agency.get("cryptology"), dict) else {}
+    crypto = agency.get("cryptology") if isinstance(agency, dict) else None
+    return [t for t in _items(crypto.get("targets") if isinstance(crypto, dict) else None)
+            if isinstance(t, dict)]
+
+
+def read_ciphers(targets: list[dict], need) -> list[dict]:
+    """The ciphers of ``targets`` (cipher_targets). ``need``: tag -> cipher_need."""
     # A target gets a ``date`` when its cipher is fully decrypted and keeps it for good: using the
     # bonus halves ``amount`` and the work starts again from there (#1334), so only the amount says
     # whether it is decrypted now. ``decryption=yes`` marks what the department works on.
     ciphers = []
-    for t in _items(crypto.get("targets")):
-        if not isinstance(t, dict):
-            continue
+    for t in targets:
         amount, full = _f(t.get("amount")), need(str(t.get("target")))
         one = {"target": t.get("target"), "progress": int(amount),
                "decrypted": bool(t.get("date")) if full is None else amount >= full}
@@ -1416,6 +1424,15 @@ def read_agency(block: dict, need=lambda tag: None) -> dict:
         if t.get("decryption") == "yes":
             one["selected"] = True
         ciphers.append(one)
+    return ciphers
+
+
+def read_agency(block: dict, need=lambda tag: None) -> dict:
+    agency = block.get("intelligence_agency")
+    if not isinstance(agency, dict):
+        return {"founded": False}
+    upgrades = {k: int(_f(v)) for k, v in (agency.get("upgrades") or {}).items() if _f(v)}
+    ciphers = read_ciphers(cipher_targets(block), need)
     pool = [{k: v for k, v in one.items() if k != "status"}
             for one in read_operatives({"operative": on_offer(agency)})]
     captured = [{"country": c.get("country"), "intel": {k: round(_f(v), 1) for k, v in
@@ -1462,30 +1479,55 @@ def picture(ctx) -> Picture | None:
     held = _CACHE.get(key, {}).get(ctx.tag)
     if held is not None:
         return held
-    from . import world_full as F
-    from .adapters import savegame as sg
+    from . import readings
 
     text = ctx.text()
     if not text:
         return None
-    from .domain_glue import own_block
-
-    block = own_block(text, ctx.tag)
-    order = F.country_order(text)
-    networks = []
-    if ctx.tag in order:
-        networks = F.read_networks(sg.top_block(text, "strategic_operatives"),
-                                   order.index(ctx.tag) + 1)
-    running, finished = read_operations(block)
-    found = re.search(r'(?m)^date\s*=\s*"?([0-9.]+)', text[:4096])
-    date = ".".join(found.group(1).split(".")[:3]) if found else ""
-    agency = read_agency(block, cipher_needs(text, getattr(ctx, "index", None)))
-    pic = Picture(agency, running, finished, networks,
-                  read_ledger(block, order, ctx.tag), date)
+    index = getattr(ctx, "index", None)
+    sent = readings.sent(text, "espionage.picture", ctx.tag)
+    if sent is not None:
+        # #1591: the save worker has read all but what a cipher takes (the game's files say)
+        pic, targets, upgrades = sent
+        if targets:
+            ciphers = read_ciphers(targets, lambda tag: cipher_need(index, upgrades[tag]))
+            pic = replace(pic, agency={**pic.agency, "ciphers": ciphers})
+    else:
+        pic = picture_of(text, ctx.tag, cipher_needs(text, index))
     if key not in _CACHE:
         hooks.make_room(_CACHE, key)
     _CACHE.setdefault(key, {})[ctx.tag] = pic
     return pic
+
+
+def picture_to_send(text: str, tag: str) -> tuple[Picture, list[dict], dict[str, dict | None]]:
+    """``tag``'s picture from a save's text alone, for the save worker (readings.of_text), with
+    what ``picture`` still needs for its ciphers: the targets, and their agencies' upgrades."""
+    from .domain_glue import own_block
+
+    upgrades = agency_upgrades(text)
+    targets = cipher_targets(own_block(text, tag))
+    return (picture_of(text, tag, lambda _tag: None), targets,
+            {who: upgrades(who) for who in {str(t.get("target")) for t in targets}})
+
+
+def picture_of(text: str, tag: str, need) -> Picture:
+    """``tag``'s espionage in a save's text. ``need``: tag -> cipher_need (read_agency)."""
+    from . import world_full as F
+    from .adapters import savegame as sg
+    from .domain_glue import own_block
+
+    block = own_block(text, tag)
+    order = F.country_order(text)
+    networks = []
+    if tag in order:
+        networks = F.read_networks(sg.top_block(text, "strategic_operatives"),
+                                   order.index(tag) + 1)
+    running, finished = read_operations(block)
+    found = re.search(r'(?m)^date\s*=\s*"?([0-9.]+)', text[:4096])
+    date = ".".join(found.group(1).split(".")[:3]) if found else ""
+    return Picture(read_agency(block, need), running, finished, networks,
+                   read_ledger(block, order, tag), date)
 
 
 # --- the view ------------------------------------------------------------------------------------

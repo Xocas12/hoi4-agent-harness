@@ -117,6 +117,13 @@ INSTEAD: dict[tuple[str, str], str] = {
 CYCLE_HOURS = {"wing": 4 * 24, "task_force": 5 * 24}
 #: Undos after which a standing order is dropped and the LLM told it does not hold.
 MAX_UNDONE = 3
+#: #1568: the naval mission index of a fleet in reserve (air_navy.NAVAL_MISSIONS): the game keeps
+#: no mission area for it. U1459T: SOV's 571 and 564 were in reserve, their area orders were
+#: taken by the game and no save ever showed them, and each was told as undone by the AI
+RESERVE = 8
+#: #1568: how long an order no save has ever shown in force waits before it ends as not taken
+#: (U1459T: FRA wing 79's mission was counted as undone by the AI before any save had shown it)
+NOT_SEEN_HOURS = {"wing": 8 * 24, "task_force": 10 * 24}
 
 #: Tags whose air and navy orders go through the command DLL in this process
 #: (cli._command_routes puts a tag here when it builds deskcmd.AirNavyRoute).
@@ -128,6 +135,16 @@ BOOKS: dict[str, object] = {}
 
 class Refused(ValueError):
     """The screen would not offer this order; nothing is posted."""
+
+
+class Fixed(Refused):
+    """#1568: a refusal of the order's own words (a mission name that is none, an order that is
+    another screen's), which no newer save can change: the order is not placed again by one.
+    U1459T asked for 26 saves to place a refused order again and none of them posted it; SOV's
+    'strategic_bomber' asked for one at every pass. #1582: every refusal that reads nothing
+    from the save is one (an id that is no number, no unit named, a region or a province the
+    map does not have or of the wrong kind, a missing argument, an unknown unit type, period or
+    level); a refusal by what the save shows stays a Refused."""
 
 
 # --- what the save shows ------------------------------------------------------------------------
@@ -336,7 +353,7 @@ def _move_target(w: World, prov: int, index) -> None:
     if kind in (None, "sea"):
         return
     if kind != "land":
-        raise Refused(f"province {prov} is a {kind}: a fleet moves to a sea province or a port")
+        raise Fixed(f"province {prov} is a {kind}: a fleet moves to a sea province or a port")
     held = port_holder(w, prov, index) if w.naval_bases else "?"
     if not held:
         raise Refused(f"province {prov} is land with no naval base: a fleet moves to a sea "
@@ -386,10 +403,10 @@ def _ids(args: dict, key: str, single: str) -> list[int]:
     out = []
     for item in items:
         if not re.fullmatch(r"[0-9]+", str(item).strip()):
-            raise Refused(f"{single} {item!r} is not an id (the air_navy_command view lists them)")
+            raise Fixed(f"{single} {item!r} is not an id (the air_navy_command view lists them)")
         out.append(int(str(item).strip()))
     if not out:
-        raise Refused(f"name the {key} by id (the air_navy_command view lists them)")
+        raise Fixed(f"name the {key} by id (the air_navy_command view lists them)")
     return out
 
 
@@ -400,20 +417,20 @@ def _region(args: dict, index, sea: set[int], *, want_sea: bool | None) -> int:
 
         found = region_id(index, rid) if rid and index is not None else None
         if found is None:
-            raise Refused(f"region {args.get('region')!r} is not a strategic region id or name")
+            raise Fixed(f"region {args.get('region')!r} is not a strategic region id or name")
         rid = str(found)
     n = int(rid)
     if sea and want_sea is True and n not in sea:
-        raise Refused(f"region {n} is land; this is flown or sailed over a sea region")
+        raise Fixed(f"region {n} is land; this is flown or sailed over a sea region")
     if sea and want_sea is False and n in sea:
-        raise Refused(f"region {n} is a sea region; this is flown over land")
+        raise Fixed(f"region {n} is a sea region; this is flown over land")
     return n
 
 
 def _mission_bit(args: dict) -> int:
     name = str(args.get("mission") or "").lower().replace(" ", "_")
     if name not in AIR_BITS:
-        raise Refused(f"mission is one of {', '.join(sorted(AIR_BITS))}, not {name!r}")
+        raise Fixed(f"mission is one of {', '.join(sorted(AIR_BITS))}, not {name!r}")
     return AIR_BITS[name]
 
 
@@ -549,11 +566,11 @@ def plan_deploy(args: dict, text: str, me: str, w: World, index) -> Plan:
     name = str(args.get("unit") or "").strip()
     unit = units.get(name)
     if unit is None:
-        raise Refused(f"unit {name!r} is not an air unit type (common/units: "
-                      f"{', '.join(sorted(units)[:30]) or 'none read'})")
+        raise Fixed(f"unit {name!r} is not an air unit type (common/units: "
+                    f"{', '.join(sorted(units)[:30]) or 'none read'})")
     why = cannot_deploy(unit)
     if why:
-        raise Refused(f"{name} is not deployed by this order: {why}")
+        raise Fixed(f"{name} is not deployed by this order: {why}")
     have = stock(text, me)
     for archetype, per in unit.need.items():
         got = sum(n for eq, n in have.items() if _archetype(index, eq) == archetype)
@@ -562,7 +579,7 @@ def plan_deploy(args: dict, text: str, me: str, w: World, index) -> Plan:
                           "in stock")
     base = args.get("base")
     if not re.fullmatch(r"[0-9]+", str(base or "")):
-        raise Refused("deploy needs base, a base id (the air_navy_command view lists yours)")
+        raise Fixed("deploy needs base, a base id (the air_navy_command view lists yours)")
     bases = read_bases(text)
     b = bases.get(int(base))
     if b is None:
@@ -726,7 +743,7 @@ def plan_wing(args: dict, w: World, index=None, text: str = "", me: str = "") ->
     """The command for one ``wing_order`` (Refused when the air screen would not offer it)."""
     action = str(args.get("action") or "").lower()
     if action not in WING_ACTIONS:
-        raise Refused(f"action is one of {', '.join(WING_ACTIONS)}, not {action!r}")
+        raise Fixed(f"action is one of {', '.join(WING_ACTIONS)}, not {action!r}")
     if action == "deploy":
         return plan_deploy(args, text, me, w, index)
     ids = _ids(args, "wings", "wing")
@@ -747,7 +764,7 @@ def plan_wing(args: dict, w: World, index=None, text: str = "", me: str = "") ->
         if cannot:
             raise Refused(f"wing(s) {cannot} cannot fly {an.AIR_MISSIONS[bit]} with their planes")
         if bit in (5, 6, 10):
-            raise Refused(f"{an.AIR_MISSIONS[bit]} is not ordered here: nukes and paradrops are "
+            raise Fixed(f"{an.AIR_MISSIONS[bit]} is not ordered here: nukes and paradrops are "
                           "raids (plan_raid), air supply is the supply screen's")
         regions = {x.region for x in wings}
         if sea and len(regions) == 1 and next(iter(regions)):
@@ -767,6 +784,15 @@ def plan_wing(args: dict, w: World, index=None, text: str = "", me: str = "") ->
                     ("mission", 1 << bit), steer)
     if action == "region":
         rid = _region(args, index, sea, want_sea=None)
+        moving = [x.id for x in wings if x.transferring is not None]
+        if moving:
+            # #1585: the game refuses a region for a wing still on its way to a base (U1573B:
+            # the half of a 9-wing order holding wing 540 in transfer came back guard=1)
+            rest = [i for i in ids if i not in moving]
+            raise Refused(f"wing(s) {moving} are on their way to a new base, and a wing in transfer "
+                          "takes no region: give the region to "
+                          + (f"wing(s) {rest} now and to these " if rest else "them ")
+                          + "once they have arrived")
         bits = {x.mission for x in wings}
         for x in wings:
             for bit in range(len(an.AIR_MISSIONS)):
@@ -783,13 +809,13 @@ def plan_wing(args: dict, w: World, index=None, text: str = "", me: str = "") ->
         return Plan("CStratAirEnableMissionCommand", {**many, "region": rid},
                     f"wing(s) {ids} to region {rid}", "wing", tuple(ids), ("region", rid), steer)
     if not one:
-        raise Refused(f"{action} takes one wing")
+        raise Fixed(f"{action} takes one wing")
     x = wings[0]
     single = {"wing_id": x.id}
     if action == "rebase":
         base = args.get("base")
         if not re.fullmatch(r"[0-9]+", str(base or "")):
-            raise Refused("rebase needs base, an air base id (the air_navy_command view lists yours)")
+            raise Fixed("rebase needs base, an air base id (the air_navy_command view lists yours)")
         base = int(base)
         if base not in w.bases:
             raise Refused(f"there is no air base {base} in the last save")
@@ -810,13 +836,13 @@ def plan_wing(args: dict, w: World, index=None, text: str = "", me: str = "") ->
     if action == "period":
         p = str(args.get("period") or "").lower()
         if p not in PERIODS:
-            raise Refused(f"period is one of {', '.join(PERIODS)}, not {p!r}")
+            raise Fixed(f"period is one of {', '.join(PERIODS)}, not {p!r}")
         return Plan("CStratAirDayNightCommand", {**single, "period": PERIODS[p]},
                     f"wing {x.id} flies {p}", "wing", (x.id,), ("period", PERIODS[p]))
     if action == "aggressiveness":
         a = str(args.get("level") or "").lower()
         if a not in AGGRESSION:
-            raise Refused(f"level is one of {', '.join(AGGRESSION)}, not {a!r}")
+            raise Fixed(f"level is one of {', '.join(AGGRESSION)}, not {a!r}")
         return Plan("CStratAirChangeAggressivnessCommand", {**single, "level": AGGRESSION[a]},
                     f"wing {x.id} at {a}")
     if action == "split":
@@ -836,7 +862,7 @@ def plan_fleet(args: dict, w: World, index=None) -> Plan:
     """The command for one ``fleet_order`` (Refused when the navy screen would not offer it)."""
     action = str(args.get("action") or "").lower()
     if action not in FLEET_ACTIONS:
-        raise Refused(f"action is one of {', '.join(FLEET_ACTIONS)}, not {action!r}")
+        raise Fixed(f"action is one of {', '.join(FLEET_ACTIONS)}, not {action!r}")
     ids = _ids(args, "task_forces", "task_force")
     tfs = []
     for i in ids:
@@ -851,7 +877,7 @@ def plan_fleet(args: dict, w: World, index=None) -> Plan:
     if action == "mission":
         name = str(args.get("mission") or "").lower().replace(" ", "_")
         if name not in NAVAL:
-            raise Refused(f"mission is one of {', '.join(sorted(NAVAL))}, not {name!r}")
+            raise Fixed(f"mission is one of {', '.join(sorted(NAVAL))}, not {name!r}")
         m = NAVAL[name]
         steer = ({"name": "naval_mission_priority", "arguments": {
             "mission": NAVAL_STEER[m], "level": "more"}} if m in NAVAL_STEER else None)
@@ -861,21 +887,21 @@ def plan_fleet(args: dict, w: World, index=None) -> Plan:
     if action == "engagement":
         rule = args.get("rule")
         if not re.fullmatch(r"[0-9]", str(rule if rule is not None else "")):
-            raise Refused("engagement needs rule, a number 0 to 9 (the task_forces view shows "
-                          "each task force's current one)")
+            raise Fixed("engagement needs rule, a number 0 to 9 (the task_forces view shows "
+                        "each task force's current one)")
         return Plan("CSetNavyEngagementCommand", {**many, "rule": int(rule)},
                     f"task force(s) {ids} engagement rule {rule}", "task_force", tuple(ids),
                     ("engagement", int(rule)))
     if action == "repair":
         mode = args.get("mode")
         if not re.fullmatch(r"[0-9]", str(mode if mode is not None else "")):
-            raise Refused("repair needs mode, a number 0 to 9")
+            raise Fixed("repair needs mode, a number 0 to 9")
         return Plan("CNavyRepairModeCommand", {**many, "mode": int(mode)},
                     f"task force(s) {ids} repair mode {mode}")
     if action == "move":
         prov = args.get("province")
         if not re.fullmatch(r"[0-9]+", str(prov or "")):
-            raise Refused("move needs province, a sea or port province id")
+            raise Fixed("move needs province, a sea or port province id")
         _move_target(w, int(prov), index)
         # #1235: the next save is read for it (a route that ends there, or there already); a
         # move is a voyage, not a standing state, so it is not posted again (Standing.claim)
@@ -884,12 +910,12 @@ def plan_fleet(args: dict, w: World, index=None) -> Plan:
                     f"task force(s) {ids} moving to province {prov}", "task_force",
                     tuple(t.id for t in tfs), ("moving_to", int(prov)))
     if len(ids) != 1:
-        raise Refused(f"{action} takes one task force")
+        raise Fixed(f"{action} takes one task force")
     t = tfs[0]
     if action == "home_base":
         prov = args.get("province")
         if not re.fullmatch(r"[0-9]+", str(prov or "")):
-            raise Refused("home_base needs province, the naval base's province")
+            raise Fixed("home_base needs province, the naval base's province")
         held = port_holder(w, int(prov), index) if w.naval_bases else "?"
         if not held:
             raise Refused(f"province {prov} has no naval base in the last save; a fleet is based "
@@ -904,6 +930,13 @@ def plan_fleet(args: dict, w: World, index=None) -> Plan:
     # #1235 P10R3: the three region commands name the FLEET, not the task force. Their check
     # (0xc77610) casts the handle to CFleet, so a task force's handle was refused every time, with
     # no reason; the regions are the fleet's, shared by its task forces (every save read agrees).
+    if t.mission == RESERVE and action in ("add_region", "set_regions"):
+        # #1585: U1573B's SOV 564 (fleet 1836, then 9266) was in reserve for both its area
+        # orders; each was posted and never took. The navy screen keeps no area for a fleet in
+        # reserve, so the order is refused now, with what to do instead
+        raise Refused(f"task force {t.id} is in reserve, and a fleet in reserve keeps no mission "
+                      "area: give it a mission that uses one first (fleet_order action mission: "
+                      "patrol, strike_force, convoy_raiding or convoy_escort), then its area")
     if action == "add_region":
         if rid in t.regions:
             raise Refused(f"region {rid} is already in task force {t.id}'s mission area")
@@ -916,9 +949,10 @@ def plan_fleet(args: dict, w: World, index=None) -> Plan:
             raise Refused(f"region {rid} is not in task force {t.id}'s mission area")
         return Plan("CNavalMissionRemoveRegionCommand", {"tf_id": t.fleet, "region": [rid]},
                     f"region {rid} taken out of fleet {t.fleet}'s area (task force {t.id})")
+    warn = out_of_reach_warning(w, t, (rid,))
     return Plan("CNavalMissionSetRegionsCommand", {"tf_id": t.fleet, "region": [rid]},
                 f"fleet {t.fleet}'s area (task force {t.id}) set to region {rid}", "task_force",
-                (t.id,), ("has_region", rid), warn=out_of_reach_warning(w, t, (rid,)))
+                (t.id,), ("has_region", rid), warn=warn)
 
 
 def out_of_reach_warning(w: World, t: TaskForce, regions: tuple[int, ...], keep: bool = False) -> str:
@@ -982,14 +1016,25 @@ def in_force(w: World, plan: Plan, ident: int) -> bool:
 # --- several orders by one save (#1557) ----------------------------------------------------------
 
 #: The commands that leave a save good enough to place the next order by: what they change is
-#: either carried by the claim they make (a wing's mission, region and period, which a later
-#: order's own checks read, :func:`as_ordered`) or read by no later order (a wing's
-#: aggressiveness, a task force's mission, engagement rule and repair mode). After any other
-#: command (a deploy, a split, a rebase or its cancel, a disband, a fleet's area, home base or
-#: move) the next order is placed by a save asked for after it.
+#: either carried by the claim they make (a wing's mission, region and period and, since #1588,
+#: a task force's mission, which a later order's own checks read, :func:`as_ordered`) or read
+#: by no later order (a wing's aggressiveness, a task force's engagement rule and repair
+#: mode). After any other command (a deploy, a split, a rebase's cancel, a disband, a fleet's
+#: area, home base or move) the next order on its units is placed by a save asked for after
+#: it. A rebase is between the two since #1588: ``READS_TRANSFER``.
 CARRIED = ("CStratAirSetMissionCommand", "CStratAirEnableMissionCommand", "CStratAirDayNightCommand",
            "CStratAirChangeAggressivnessCommand", "CNavalMissionSetTypeCommand",
            "CSetNavyEngagementCommand", "CNavyRepairModeCommand")
+REBASE = "CStratAirTransferCommand"
+#: #1588: the wing_order actions that read from the save whether a transfer is under way: a
+#: region is refused for a wing on its way (#1585), and a cancel needs a transfer to cancel.
+#: After a rebase of its own the route cannot say which it is. In the war runs U1573A and
+#: U1573B the game took a region 14 to 37 game hours after the wing's rebase, so the transfer
+#: had ended by then, and refused others that were given days after it. These two are placed
+#: by a save asked for after the rebase. Every other order on the wing is placed by the save
+#: in hand with the rebase put over it (:func:`as_ordered`), and a mission so ordered waits
+#: for the wing's arrival (:attr:`Claim.waiting`).
+READS_TRANSFER = ("region", "cancel_rebase")
 
 
 def carried(plan: Plan) -> bool:
@@ -997,16 +1042,111 @@ def carried(plan: Plan) -> bool:
     return plan.command in CARRIED
 
 
-def as_ordered(w: World, book: Standing) -> World:
+#: #1582: the commands that name a fleet, which the order's task force is looked up in the save
+#: for (an area and a home base are the whole fleet's). It is the one value a wing or fleet
+#: order posts that is read from the save and not given by the LLM.
+FLEET_NAMED = ("CSetFleetHomeBaseCommand", "CNavalMissionAddRegionCommand",
+               "CNavalMissionRemoveRegionCommand", "CNavalMissionSetRegionsCommand")
+#: The fleet_order actions that post one of them.
+FLEET_WIDE = ("add_region", "remove_region", "set_regions", "home_base")
+
+
+def from_save(plan: Plan) -> bool:
+    """#1582: whether ``plan`` posts a value read from the save it was placed by (the fleet a
+    task force is in). Every other command posts the ids and the values the LLM gave and
+    nothing else, so a newer save posts the same command: one the game's own check refused is
+    not placed a second time. U1573A placed 15 orders a second time. 14 of them posted the
+    same command for the same units, and the 11 whose outcome the log kept were refused again;
+    the fifteenth was a fleet's area, whose fleet had changed since the save in hand."""
+    return plan.command in FLEET_NAMED
+
+
+def named(args: dict, domain: str) -> list[int]:
+    """The unit ids an order's arguments name, read as :func:`_ids` reads them but refusing
+    nothing: what is no id is left out (the planner refuses the order for it)."""
+    key, single = ("wings", "wing") if domain == "air" else ("task_forces", "task_force")
+    raw = (args or {}).get(key, (args or {}).get(single))
+    items = raw if isinstance(raw, list) else [raw] if raw not in (None, "") else []
+    return [int(str(i).strip()) for i in items if re.fullmatch(r"[0-9]+", str(i).strip())]
+
+
+def _listed(value) -> list[int]:
+    items = value if isinstance(value, list) else [value] if value is not None else []
+    return [int(i) for i in items if re.fullmatch(r"[0-9]+", str(i))]
+
+
+def touches(plan: Plan, answered: bool = True) -> tuple[tuple[str, int], ...]:
+    """#1582: the units, ``(kind, id)`` with kind wing, task_force, fleet or transfer, that a
+    save asked for before ``plan`` was posted no longer shows as they are, with no claim to
+    carry the change: the wing a rebase's cancel, a split or a disband names, the task forces
+    of a move, the fleet of an area or a home base. None for a command of ``CARRIED`` and for a
+    deploy, which changes no wing there was. A release: its units, whose claims are gone. An
+    order that names one of them is placed by a later save; every other order is placed by the
+    save in hand (#1557 had one mark for the whole route: U1573A's ENG rebased six wings 7 to
+    14 s apart and each asked for a save of its own).
+
+    #1588. A rebase touches the wing's transfer and not the wing: the book carries the move
+    over the save for every order but the two that read whether a transfer is under way
+    (``READS_TRANSFER``, which name the transfer). An area or a home base touches the fleet
+    and not the task force the order named: the orders that read a fleet's area or home are
+    the fleet's own, and each names the fleet. ``answered`` False: the command was sent and the
+    game's answer did not come, so nothing is claimed or carried for it, and it may be in
+    force all the same: every wing or task force it names, whatever the command (but a deploy,
+    and an area or a home base, which is its fleet's either way)."""
+    ids = tuple(int(i) for i in plan.ids)
+    if plan.release:
+        return tuple((plan.kind or "wing", i) for i in ids)
+    if plan.command == "CDeployAirWingCommand":
+        return ()
+    if plan.command in FLEET_NAMED:
+        return tuple(("fleet", f) for f in _listed(plan.values.get("tf_id")))
+    wing = "wing_id" in plan.values or plan.kind == "wing"
+    if answered:
+        if carried(plan):
+            return ()
+        if plan.command == REBASE:
+            return tuple(("transfer", i) for i in ids or _listed(plan.values.get("wing_id")))
+    if wing:
+        return tuple(("wing", i) for i in ids or _listed(plan.values.get("wing_id")))
+    return tuple(("task_force", i) for i in ids or _listed(plan.values.get("tf_id")))
+
+
+def as_ordered(w: World, book: Standing, shown=None) -> World:
     """``w`` with the LLM's standing orders put over what the save shows of a wing's mission,
     region and period. The orders of one answer are placed by one save, which is older than the
     first of them: the second reads the wing as the first left it. (A claim the game's AI moved
     back reads as claimed too: the standing pass posts it again, and it is what the LLM wants
-    to hold.) A copy when anything differs; ``w`` itself is never changed."""
+    to hold.) A copy when anything differs; ``w`` itself is never changed.
+
+    ``shown(mark)`` (#1588): whether the save ``w`` was read from was asked for after the
+    moment ``mark``. With it, two more things the route posted after the save was asked for
+    are put over it. A rebase: the wing is on its way to the ordered base, with no mission and
+    no region, in the pool of the base the save has it at (where a real save keeps a wing in
+    transfer: 27 of 27 in a 1943 save). And a task force's ordered mission, which an area order
+    reads (#1585: no area for a fleet in reserve), so a mission and then an area given in one
+    answer are placed by one save. A save asked for after either is read as it is."""
     with book.lock:
         claims = [c for c in book.claims.values()
                   if c.kind == "wing" and c.check[0] in ("mission", "region", "period")]
+        moves = dict(book.moves) if shown is not None else {}
+        missions = [c for c in book.claims.values() if c.kind == "task_force"
+                    and c.check[0] == "mission" and c.after is not None] if shown is not None else []
     wings = None
+    for ident, (base, mark) in moves.items():
+        x = w.wings.get(ident)
+        if x is None or shown(mark):
+            continue                            # gone, or the save was asked for after the rebase
+        wings = dict(w.wings) if wings is None else wings
+        wings[ident] = replace(x, transferring=base, mission=0, region=0)
+    forces = None
+    for c in missions:
+        t = w.task_forces.get(c.id)
+        if t is None or t.mission == c.check[1] or shown(c.after):
+            continue
+        forces = dict(w.task_forces) if forces is None else forces
+        forces[c.id] = replace(t, mission=int(c.check[1]))
+    if forces is not None:
+        w = replace(w, task_forces=forces)
     for c in claims:
         x = (wings or w.wings).get(c.id)
         if x is None:
@@ -1039,6 +1179,23 @@ class Claim:
     #: #1557: the moment after its last post (whatever the route marks it with, a
     #: save_guard.Need): a save asked for before it says nothing of this claim. None: not known
     after: object = None
+    #: U1459T: the wing's base when it was claimed or last seen holding (None: not known), so a
+    #: move off a base the country lost is told apart from the AI's undo
+    base: int | None = None
+    #: what the save showed instead when it was last undone ('' when never)
+    now: str = ""
+    #: #1568: the hour the order was first given (posted_hour moves with each post again); an
+    #: order no save has shown in force by NOT_SEEN_HOURS after it did not take. #1588: the
+    #: game's hour at the post when the session knows it, else the hour of the save the order
+    #: was placed by, which can be five game days older
+    since: int | None = None
+    #: #1568: the base the wing was on its way to when the order was given ('' when none): the
+    #: game clears a wing's mission and region when it arrives, so the order waits for that
+    waiting: int | None = None
+    #: why the pass gives it again when that is not an undo ('' for an undo)
+    again_why: str = ""
+    #: #1568: the hour of the last save that showed it in force (an undo happened after it)
+    seen_hour: int | None = None
 
 
 def undone_by(w: World, c: Claim, together: int) -> str:
@@ -1054,6 +1211,45 @@ def undone_by(w: World, c: Claim, together: int) -> str:
     if t is not None and t.location in (t.home, None):
         return "the game's naval AI, or the engine sending it to port to repair or refuel"
     return "the game's naval AI"
+
+
+def lost_base(w: World, base: int | None) -> bool:
+    """U1459T: whether the save proves the country may no longer use air base ``base``: the
+    game's list of the countries that may use it does not name this one (world(): the bases
+    of strategic_air whose ``countries`` name it, and the bases its wings sit on). A base the
+    save does not list at all proves nothing."""
+    if base is None or base not in w.bases:
+        return False
+    return base not in w.usable_bases
+
+
+def seen_as(w: World, c: Claim) -> str:
+    """What the save shows for the field ``c`` claims, in words, for an undo the LLM is told of
+    and the log keeps (U1459T: an undo with no explanation names the old and the new value)."""
+    key = c.check[0]
+    if c.kind == "wing":
+        x = w.wings.get(c.id)
+        if x is None:
+            return "the wing is gone"
+        if key == "mission":
+            return f"mission {an.air_mission(x.mission) if x.mission else 'none'}" + (
+                f" over region {x.region}" if x.region else "") + f" at base {x.base}"
+        if key == "region":
+            return f"region {x.region or 'none'} at base {x.base}"
+        return f"{key} {getattr(x, key, None)} at base {x.base}"
+    t = w.task_forces.get(c.id)
+    if t is None:
+        return "the task force is gone"
+    if key == "has_region":
+        return f"regions {sorted(t.regions) or 'none'}"
+    return f"{key} {getattr(t, key, None)}"
+
+
+#: U1459T: the ends a claimed order can come to, counted apart so that none hides another: the
+#: country lost the base (the game's forced move, a person's too), a later order of the LLM
+#: replaced it, the game never applied it for a reason the save shows (a fleet in reserve keeps
+#: no area), and the AI changed it back with no explanation (each also kept whole)
+ENDS = ("base_lost", "superseded", "not_taken", "undone_by_ai")
 
 
 def not_ordered(w: World, ids, book: Standing, parent: int | None = None) -> str:
@@ -1094,6 +1290,13 @@ class Standing:
         #: country's wings there were before, the highest wing id there was, the hour (#1503: the
         #: AI rebased a wing the LLM had deployed and gave it a mission within 11 days)
         self.deploys: list[dict] = []
+        #: U1459T: how each claim ended, by ENDS, and every undo with no explanation
+        self.ends: dict[str, int] = dict.fromkeys(ENDS, 0)
+        self.unexplained: list[dict] = []
+        #: #1588: the last rebase the LLM ordered for a wing: the base, and the moment after
+        #: its post. A save asked for before that moment is read with the move put over it
+        #: (:func:`as_ordered`); the newest ``MOVES_KEPT``, the newest last
+        self.moves: dict[int, tuple[int, object]] = {}
 
     def _hold(self, ident: int, what: str, hour: int | None, mark: object = None) -> None:
         """A wing kept as it is: the AI filter holds it (held_units), nothing is posted again."""
@@ -1101,53 +1304,135 @@ class Standing:
                                                      hour, held=True, after=mark)
 
     def claim(self, plan: Plan, hour: int | None, world: World | None = None,
-              mark: object = None) -> None:
+              mark: object = None) -> str:
         """Take ``plan``, just posted, into the book. ``hour``: the hour of the save it was
-        placed by. ``mark``: the moment after its post (:attr:`Claim.after`)."""
+        placed by. ``mark``: the moment after its post (:attr:`Claim.after`). What the LLM is
+        to be told in the same answer ('' for nothing): U1459T, a rebase ends the wings' mission
+        and region orders, since the move clears them in the game (FRA 74 lost its mission to
+        its own rebase, and it was told as an undo by the AI)."""
         with self.lock:
-            if plan.release or plan.command == "CDeleteAirWingCommand":
-                # a release, or a wing the LLM disbands: its claims end (a split's hold too)
-                ids = plan.ids or tuple(plan.values.get("wing_id") or ())
-                kind = plan.kind or "wing"
-                for key in [k for k in self.claims if k[0] == kind and k[1] in ids]:
-                    del self.claims[key]
-                self.splits = [p for p in self.splits if p["parent"] not in ids]
-                return
-            if plan.check is not None and plan.check[0] == "split":
-                planes, base = plan.check[1]
-                parent = plan.ids[0]
-                self._hold(parent, f"wing {parent} kept as split (the AI may not merge it back)",
-                           hour, mark)
-                self.splits.append({"parent": parent, "planes": planes, "base": base,
-                                    "before": set(world.wings) if world is not None else None,
-                                    "hour": hour})
-                return
-            if plan.check is not None and plan.check[0] == "deploy":
-                unit, base, size = plan.check[1]
-                self.deploys.append({
-                    "unit": unit, "base": base, "size": size, "hour": hour,
-                    "before": set(world.wings) if world is not None else None,
-                    "top": max(world.top_wing, max(world.wings, default=0)) if world is not None
-                    else 0})
-                return
-            if plan.check is not None and plan.check[0] == "held":
-                for ident in plan.ids:
-                    self._hold(ident, f"wing {ident} kept at base {plan.check[1]} after its rebase "
-                                      "was cancelled (the AI may not send it elsewhere)", hour, mark)
-                return
-            if plan.check is None or not plan.kind or plan.check[0] in ("base", "moving_to"):
-                return                          # a rebase is a transfer under way, not a standing state
+            return self._claim(plan, hour, world, mark)
+
+    def _claim(self, plan: Plan, hour: int | None, world: World | None, mark: object) -> str:
+        if plan.release or plan.command == "CDeleteAirWingCommand":
+            # a release, or a wing the LLM disbands: its claims end (a split's hold too)
+            ids = plan.ids or tuple(plan.values.get("wing_id") or ())
+            kind = plan.kind or "wing"
+            for key in [k for k in self.claims if k[0] == kind and k[1] in ids]:
+                if key[2] not in ("held", "split"):
+                    self.ends["superseded"] += 1    # #1568: the LLM let the unit go
+                del self.claims[key]
+            self.splits = [p for p in self.splits if p["parent"] not in ids]
+            if kind == "wing":
+                for ident in ids:
+                    self.moves.pop(ident, None)     # #1588: the save alone says where it is
+            return ""
+        if plan.check is not None and plan.check[0] == "split":
+            planes, base = plan.check[1]
+            parent = plan.ids[0]
+            self._hold(parent, f"wing {parent} kept as split (the AI may not merge it back)",
+                       hour, mark)
+            self.splits.append({"parent": parent, "planes": planes, "base": base,
+                                "before": set(world.wings) if world is not None else None,
+                                "hour": hour})
+            return ""
+        if plan.check is not None and plan.check[0] == "deploy":
+            unit, base, size = plan.check[1]
+            self.deploys.append({
+                "unit": unit, "base": base, "size": size, "hour": hour,
+                "before": set(world.wings) if world is not None else None,
+                "top": max(world.top_wing, max(world.wings, default=0)) if world is not None
+                else 0})
+            return ""
+        if plan.check is not None and plan.check[0] == "held":
             for ident in plan.ids:
-                values = dict(plan.values)
-                if plan.kind == "wing" and isinstance(values.get("wing_id"), list):
-                    values.update(wing_type=[WING_TYPE], wing_id=[ident])
-                elif plan.kind == "task_force" and isinstance(values.get("tf_id"), list):
-                    values.update(tf_type=[TF_TYPE], tf_id=[ident])
-                key = (plan.kind, ident, plan.check[0])
-                old = self.claims.get(key)
-                self.claims[key] = Claim(plan.kind, ident, plan.command, values, plan.check,
-                                         plan.what, hour, undone=old.undone if old and
-                                         old.check == plan.check else 0, after=mark)
+                self._hold(ident, f"wing {ident} kept at base {plan.check[1]} after its rebase "
+                                  "was cancelled (the AI may not send it elsewhere)", hour, mark)
+                self.moves.pop(ident, None)         # #1588: the move is off
+            return ""
+        if plan.kind == "wing" and plan.check is not None and plan.check[0] == "base":
+            return self._rebased(plan, mark)
+        if plan.check is None or not plan.kind or plan.check[0] in ("base", "moving_to"):
+            return ""                       # a rebase is a transfer under way, not a standing state
+        said = ""
+        if plan.command == "CNavalMissionSetRegionsCommand":
+            said = self._fleet_area(plan)
+        for ident in plan.ids:
+            values = dict(plan.values)
+            if plan.kind == "wing" and isinstance(values.get("wing_id"), list):
+                values.update(wing_type=[WING_TYPE], wing_id=[ident])
+            elif plan.kind == "task_force" and isinstance(values.get("tf_id"), list):
+                values.update(tf_type=[TF_TYPE], tf_id=[ident])
+            key = (plan.kind, ident, plan.check[0])
+            old = self.claims.get(key)
+            if old is not None and old.check != plan.check:
+                self.ends["superseded"] += 1          # the LLM gave that field another value
+            x = world.wings.get(ident) if world is not None and plan.kind == "wing" else None
+            moving = x.transferring if x is not None else None
+            move = self.moves.get(ident) if plan.kind == "wing" else None
+            if moving is None and x is not None and move is not None and x.base != move[0] \
+                    and plan.check[0] in ("mission", "region"):
+                # #1606: U1599A's ENG 323 was rebased to base 13, and the save the region
+                # order was placed by did not show the transfer yet. The game took the region,
+                # the wing arrived and the arrival cleared it; only the mission, which waited,
+                # was posted again. The LLM's own rebase, not yet shown at its base, is waited for
+                moving = move[0]
+            self.claims[key] = Claim(plan.kind, ident, plan.command, values, plan.check,
+                                     plan.what, hour, undone=old.undone if old and
+                                     old.check == plan.check else 0, after=mark,
+                                     base=x.base if x is not None else None, since=hour,
+                                     waiting=moving)
+            if moving is not None:
+                said = "; ".join(p for p in (said, (
+                    f"wing {ident} is on its way to air base {moving}, and the game clears a "
+                    "wing's mission and region when it arrives: this order is kept and posted "
+                    "again when it has arrived (until then it shows as waiting)")) if p)
+        return said
+
+    def _fleet_area(self, plan: Plan) -> str:
+        """#1568: an area set is the whole fleet's (the region commands name the fleet): it ends
+        the area orders of the fleet's other task forces. U1459T: FRA ordered fleet 6752's area
+        to region 29 by task force 6753 and to region 68 by task force 6759, and the standing
+        pass gave each again in turn, undoing the other, until both were dropped. Called with the
+        lock held."""
+        fleet = plan.values.get("tf_id")
+        ended = []
+        for key, c in list(self.claims.items()):
+            if c.kind == "task_force" and c.check[0] == "has_region" and c.id not in plan.ids \
+                    and c.values.get("tf_id") == fleet and c.check != plan.check:
+                del self.claims[key]
+                self.ends["superseded"] += 1
+                ended.append(f"{c.what}")
+        if not ended:
+            return ""
+        return ("an area is the whole fleet's, so this replaces the fleet's other area order: "
+                + "; ".join(ended))
+
+    #: #1588: the rebases kept to put over a save (one a wing, the newest)
+    MOVES_KEPT = 256
+
+    def _rebased(self, plan: Plan, mark: object = None) -> str:
+        """A rebase the LLM ordered: the wings' mission and region orders end (superseded), and
+        the LLM is told the move clears them. #1588: the move is kept with ``mark``, the moment
+        after its post, for the orders placed by a save asked for before it. Called with the
+        lock held."""
+        ended = []
+        for ident in plan.ids:
+            for name in ("mission", "region"):
+                c = self.claims.pop(("wing", ident, name), None)
+                if c is not None:
+                    self.ends["superseded"] += 1
+                    ended.append(c.what)
+            self.moves.pop(ident, None)
+            if mark is not None:
+                self.moves[ident] = (int(plan.check[1]), mark)
+        for ident in list(self.moves)[:-self.MOVES_KEPT]:
+            del self.moves[ident]
+        said = ("the move to another base clears a wing's region, and may clear its mission: "
+                "give them again once it has arrived if you want them")
+        if ended:
+            said += "; so these standing orders end now: " + "; ".join(dict.fromkeys(ended))
+        return said
 
     #: hours after which a split whose new wing no save shows is given up
     SPLIT_WAIT_HOURS = 48
@@ -1291,6 +1576,19 @@ class Standing:
             return [getattr(self.claims.get((plan.kind, i, plan.check[0])), "after", None)
                     for i in plan.ids]
 
+    def _ai_ended(self, key, c: Claim, w: World, save: str, note: str) -> None:
+        """U1573A: the game's AI changed the unit so that posting the order again cannot make it
+        hold (a task force moved to another fleet or put in reserve, a wing sent elsewhere than
+        the LLM's base): the order ends, counted and kept whole as the AI's undo, and the LLM is
+        told why. Called with the lock held."""
+        del self.claims[key]
+        self.ends["undone_by_ai"] += 1
+        self.unexplained.append({"kind": c.kind, "id": c.id, "ordered": c.what,
+                                 "field": c.check[0], "want": c.check[1], "save": save,
+                                 "hour": w.hour, "by": undone_by(w, c, 1),
+                                 "seen_hour": c.seen_hour})
+        self.notes.append(f"undone by the AI: {note}")
+
     def review(self, w: World, forgive: bool = False, served=None) -> list[Claim]:
         """The claims to post again now (their undo counted); drops the ones that do not hold.
         ``forgive``: the first pass after the LLM was offline (#1459). Its units were the game's
@@ -1311,6 +1609,11 @@ class Standing:
                 self.notes.append(f"your deploy shows now: {self.claims['wing', ident, 'held'].what}"
                                   "; " + (busy or "its mission and region are yours to give"))
             moved: dict[tuple[str, int], int] = {}
+            unseen: dict[tuple[str, str], list[str]] = {}   # not taken, one note per order
+            for ident, (base, _mark) in list(self.moves.items()):
+                x = w.wings.get(ident)
+                if x is None or (x.transferring is None and x.base == base):
+                    del self.moves[ident]   # #1606: arrived (or gone): the save alone says where
             for c in self.claims.values():
                 if judged(c) and shows(w, c.kind, c.id, c.check) is False:
                     moved[(c.kind, c.id)] = moved.get((c.kind, c.id), 0) + 1
@@ -1324,12 +1627,100 @@ class Standing:
                                       f"order ({c.what}) ends")
                     continue
                 if got:
-                    c.held = True
+                    c.held, c.seen_hour = True, w.hour
+                    if c.kind == "wing":
+                        c.base = w.wings[c.id].base
                     continue
-                if c.held is None and c.posted_hour is not None and w.hour is not None \
-                        and w.hour - c.posted_hour < 24:
-                    continue                    # not shown yet: the command may still be in flight
+                x = w.wings.get(c.id) if c.kind == "wing" else None
+                if x is not None and c.base is not None and x.base != c.base \
+                        and lost_base(w, c.base):
+                    # the country lost the base: the game moved the wing, as it does a person's
+                    del self.claims[key]
+                    self.ends["base_lost"] += 1
+                    self.notes.append(
+                        f"base lost: wing {c.id}'s air base {c.base} is no longer yours to use "
+                        f"(the save no longer lists you among those who may), so the game moved "
+                        f"it to base {x.base}; the move cleared what you ordered ({c.what}), "
+                        "and that order ends. Give it again from the new base if you still "
+                        "want it")
+                    continue
+                t = w.task_forces.get(c.id) if c.kind == "task_force" else None
+                if t is not None and c.check[0] == "has_region":
+                    fleet = c.values.get("tf_id")
+                    fleet = fleet[0] if isinstance(fleet, list) and fleet else fleet
+                    if isinstance(fleet, int) and t.fleet != fleet:
+                        # U1573A: SOV's 571 went from fleet 89 to 9314; the area named fleet 89,
+                        # so posting it again set that fleet's area, never 571's
+                        self._ai_ended(key, c, w, f"task force {c.id} in fleet {t.fleet}", (
+                            f"task force {c.id} is now in fleet {t.fleet}, not fleet {fleet} "
+                            f"that your area order named ({c.what}); the game's naval AI moved "
+                            "it, and the order ends. Give the new fleet its area if you want it"))
+                        continue
+                    if c.held is not None and t.mission == RESERVE:
+                        # U1573A: seen in force once, then the AI put it in reserve, which keeps
+                        # no area: an area posted again cannot show
+                        self._ai_ended(key, c, w, "mission reserve fleet, no area", (
+                            f"task force {c.id} was put in reserve ({c.what} was in force "
+                            "before), and a fleet in reserve keeps no area, so the order ends. "
+                            "Give it a mission that uses an area, and then its area, if you "
+                            "want it"))
+                        continue
+                if c.held is None and t is not None and c.check[0] == "has_region" \
+                        and t.mission == RESERVE and c.posted_hour is not None \
+                        and w.hour is not None and w.hour - c.posted_hour >= 24:
+                    # never shown: the game keeps no area for a fleet in reserve
+                    del self.claims[key]
+                    self.ends["not_taken"] += 1
+                    self.notes.append(
+                        f"not taken: {c.what}: the game took the command, but task force {c.id} "
+                        "is in reserve and a fleet in reserve keeps no mission area, so no save "
+                        "shows it; the order ends. Give the fleet a mission that uses an area "
+                        "(patrol, strike force, convoy raiding, convoy escort) and then its area")
+                    continue
+                if c.waiting is not None and x is not None:
+                    if x.transferring is not None:
+                        continue                # still on its way: the order waits
+                    if x.base == c.base and c.base != c.waiting and c.id in self.moves \
+                            and self.moves[c.id][0] == c.waiting:
+                        # #1606: the LLM's rebase is not under way in this save yet: the wing
+                        # is still where the order found it. It waits (NOT_SEEN_HOURS bounds it)
+                        since = c.since if c.since is not None else c.posted_hour
+                        if since is None or w.hour is None \
+                                or w.hour - since < NOT_SEEN_HOURS[c.kind]:
+                            continue
+                        del self.claims[key]            # the move never began: not taken
+                        self.ends["not_taken"] += 1
+                        unseen.setdefault((c.kind, c.what), []).append(
+                            f"wing {c.id} still at base {x.base}: its rebase to base "
+                            f"{c.waiting} never began")
+                        continue
+                    if x.base != c.waiting:
+                        # U1573A: ENG's 23 was sent to base 164 and arrived at base 13: only the
+                        # ordered base is an arrival, anywhere else is the AI's move
+                        self._ai_ended(key, c, w, f"at base {x.base}, not {c.waiting}", (
+                            f"wing {c.id} was sent to air base {c.waiting} but the save shows "
+                            f"it at base {x.base}: the game's air AI changed the move. Its "
+                            f"waiting order ({c.what}) is not posted there and ends; give it "
+                            "again, or rebase the wing, if you still want it"))
+                        continue
+                    # arrived: the game cleared what the move clears; posted again, no undo
+                    c.waiting, c.posted_hour = None, w.hour
+                    c.again_why = f"wing {c.id} has arrived at air base {x.base}"
+                    due.append(c)
+                    continue
+                if c.held is None:
+                    # never shown in force: not an undo (#1568). It waits, then ends as not taken
+                    since = c.since if c.since is not None else c.posted_hour
+                    if since is None or w.hour is None \
+                            or w.hour - since < NOT_SEEN_HOURS[c.kind]:
+                        continue
+                    del self.claims[key]
+                    self.ends["not_taken"] += 1          # per unit, as every claim is
+                    unseen.setdefault((c.kind, c.what), []).append(
+                        f"{c.kind.replace('_', ' ')} {c.id} {seen_as(w, c)}")
+                    continue
                 if forgive:
+                    c.again_why = ""
                     c.held, c.posted_hour = False, w.hour
                     c.by = "the game's AI while you were offline"
                     due.append(c)
@@ -1339,8 +1730,15 @@ class Standing:
                         and w.hour - c.posted_hour < cycle:
                     continue                    # at most once per AI planning cycle
                 c.undone += 1
+                c.again_why = ""
                 c.held = False
                 c.by = undone_by(w, c, moved.get((c.kind, c.id), 0))
+                c.now = seen_as(w, c)
+                self.ends["undone_by_ai"] += 1
+                self.unexplained.append({"kind": c.kind, "id": c.id, "ordered": c.what,
+                                         "field": c.check[0], "want": c.check[1],
+                                         "save": c.now, "hour": w.hour, "by": c.by,
+                                         "seen_hour": c.seen_hour})
                 if c.undone >= MAX_UNDONE:
                     del self.claims[key]
                     self.notes.append(
@@ -1351,16 +1749,26 @@ class Standing:
                     continue
                 c.posted_hour = w.hour
                 due.append(c)
+            for (kind, what), shown in unseen.items():
+                self.notes.append(
+                    f"not taken: {what}: the game took the command, but no save in "
+                    f"{NOT_SEEN_HOURS[kind] // 24} game days has shown it in force (the last "
+                    f"shows {'; '.join(shown)}); the order ends. Give it again if you still "
+                    "want it")
         return due
 
     def text(self) -> list[str]:
         with self.lock:
             # #1459: an undo is said with what it means for the LLM: the order was posted again
-            # and stands, and a third of the orders of one full game repeated such an order
+            # (the next save says whether it holds), and a third of the orders of one full game
+            # repeated such an order
             return [f"{c.what}: " + (
-                "holding" if c.held else "not shown yet" if c.held is None
+                f"waiting: wing {c.id} is on its way to air base {c.waiting}, and it is posted "
+                "again when it arrives" if c.waiting is not None
+                else "holding" if c.held else "not shown yet" if c.held is None
                 else f"undone by {c.by or 'the game'}" + (f" {c.undone} time(s)" if c.undone else "")
-                + ", posted again; it stands, so giving it again yourself changes nothing")
+                + ", posted again; the next save shows whether it holds, and giving it again "
+                "yourself changes nothing")
                     for c in self.claims.values()]
 
     def take_notes(self) -> list[str]:

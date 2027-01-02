@@ -285,7 +285,7 @@ def test_1090_every_cautosave_post_in_src_goes_through_the_guard():
             ok, fns = _guarded(node, parents)
             if not ok and not any((path.name, fn) in HANDED_ON for fn in fns):
                 bad.append(f"{path.relative_to(SRC)}:{node.lineno} ({'.'.join(reversed(fns))})")
-    assert found >= 5          # clock, deskcmd, prodcmd, micro tactical, cli's fresh save
+    assert found >= 6          # clock, deskcmd, prodcmd, micro tactical, cli's fresh and steady saves
     assert bad == [], "a CAutosave post that does not go through save_guard.guarded: " + ", ".join(bad)
     src = (SRC / "fresh_save.py").read_text(encoding="utf-8")
     assert "save_guard.guarded(" in src.split("def request", 1)[1]

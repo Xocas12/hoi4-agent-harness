@@ -1044,8 +1044,16 @@ class Responder:
                                        "--live-channel): the screens are as of the newest save",
                                 "hint": "look view=state id=<state> or view=country id=<TAG>"}
                     # the model's own look: under a clock hold the game runs for it (#545)
+                    from . import world_sight
+
+                    began = time.monotonic()
+                    world_sight.spent_asking(reset=True)
                     out = self.live_sight.look(ident, fallback=self._bounded_screen_lookup,
                                                facets=facets, peek=True)
+                    took = time.monotonic() - began
+                    if took >= tools.SLOW_TOOL_S:       # #1572: where a slow look's seconds went
+                        self._log(f"look now: {took:.2f} s for the live answer, "
+                                  f"{world_sight.spent_asking():.2f} s of them waiting for the game")
                     if not facets:
                         self._look_memo.take(out)      # whole rows only (#816)
                     self._mark_tool_look(ident, out)
@@ -2201,7 +2209,8 @@ class Responder:
             try:
                 alerts, note = warn(date)
                 if sweep is not None:           # no raidsweep thread: the tick's read, as before
-                    more, more_note = sweep(date)
+                    more, more_note = sweep(date, now=lambda: log_date(self._game_log())
+                                            if self._game_log() else None)   # #1616
                     alerts = list(alerts) + list(more)
                     note = "; ".join(n for n in (note, more_note) if n)
                 if note:
@@ -2230,12 +2239,56 @@ class Responder:
         # game day is logged there is nothing to read for (W1b read one "1936-01-01")
         date = (log_date(self._game_log()) if self._game_log() else None) \
             or getattr(self, "_log_date_seen", None)
-        alerts, note = sweep(date)
+        route = getattr(sweep, "__self__", sweep)      # the RaidRoute the read is a method of
+        before = getattr(route, "_warned_day", None)
+        began = time.monotonic()
+        # #1616: and again once the game has answered, which dates the answer if the day turned
+        alerts, note = sweep(date, now=lambda: log_date(self._game_log())
+                             if self._game_log() else None)
+        took = time.monotonic() - began
         if note:
             self._log(f"responder {self.tag}: {note}")
+        gap = self._raid_gap(before, getattr(route, "_warned_day", None), began, took,
+                             getattr(route, "post_s", None))
+        if gap:
+            self._log(f"responder {self.tag}: {gap}")
         woke = self.fast_wake(alerts) if alerts else []
+        warn = time.monotonic()
         self.raid_warn_tick()
+        self._raid_last = (began, took, time.monotonic() - warn)
         return woke
+
+    def _raid_gap(self, before: str | None, after: str | None, began: float, took: float,
+                  post_s: float | None) -> str:
+        """#1610: U1599A missed the daily read of the raids on 2 or 3 game days per seat in the
+        opening weeks (270 game days an hour, 13 s a day, while tree builds took up to 117 s),
+        and the log could not say why. When a read follows the last one by more than a game day,
+        the line says which days went unread and where the time went: since the last read began,
+        what that one took (the game's answer within it, and the save read after it), and how
+        late this thread woke from its RAID_SWEEP_S wait (a thread that wakes late did not get to
+        run: the process was busy elsewhere)."""
+        if not before or not after or after <= before:
+            return ""
+        from . import game_calendar
+
+        try:
+            days = game_calendar.days_between(before, after) - 1
+        except (TypeError, ValueError):
+            return ""
+        if days < 1:
+            return ""
+        first, last = game_calendar.add_days(before, 1), game_calendar.add_days(after, -1)
+        missed = first if days == 1 else f"{first} to {last}"
+        prev = getattr(self, "_raid_last", None)
+        since = f"{began - prev[0]:.1f} s" if prev else "?"
+        then = (f"it took {prev[1]:.1f} s, and the save read after it {prev[2]:.1f} s"
+                if prev else "no read before it in this process")
+        late = getattr(self, "_raid_woke_late", None)
+        return (f"incoming raids: {days} game day(s) not read ({missed}): the last read began "
+                f"{since} before this one ({then}); this one took {took:.1f} s"
+                + (f", the game's answer {post_s:.1f} s of it" if post_s is not None else "")
+                + (f"; this thread woke {late:.1f} s late from its {RAID_SWEEP_S:.0f} s wait"
+                   if late is not None else ""))
 
     def start_raid_sweep(self) -> Responder:
         """#1502 W1b: the raidsweep thread (``raidsweep-<TAG>``): every RAID_SWEEP_S, the game's
@@ -2248,7 +2301,11 @@ class Responder:
             return self
 
         def run() -> None:
-            while not self._stopping.wait(RAID_SWEEP_S):
+            while True:
+                slept = time.monotonic()
+                if self._stopping.wait(RAID_SWEEP_S):
+                    break
+                self._raid_woke_late = max(0.0, time.monotonic() - slept - RAID_SWEEP_S)
                 try:
                     self.raid_sweep_once()
                 except Exception as exc:  # noqa: BLE001 - the read must never kill its thread
@@ -5309,6 +5366,14 @@ class Responder:
                 # #1517: once per save a build keeps while the game moves on
                 self._old_picture_said = save
                 self._log(f"responder {self.tag}: world tree: {old}")
+        runs = getattr(tree, "alert_runs", None)
+        while runs:
+            # #1632: the detectors run after the build's files, so its seconds do not hold them
+            ran = runs.popleft()
+            self._log(f"responder {self.tag}: world tree: alerts of build {ran.generation} for "
+                      f"{ran.date or '?'} " + (f"(save of {ran.save_date}) " if ran.save_date else "")
+                      + f"out in {ran.build_s + ran.seconds:.1f} s: build {ran.build_s:.1f} s, "
+                      f"detectors {ran.seconds:.1f} s (heavy turn {ran.turn_s:.1f} s)")
         pages = getattr(tree, "last_pages", None)
         if pages is not None and pages != getattr(self, "_tree_pages_said", None):
             self._tree_pages_said = pages
@@ -5507,6 +5572,7 @@ class Responder:
             counts = heavy.TURNS.stats()
             if any(counts.get(key) for key in ("waited", "handed", "ahead", "stuck", "dead")):
                 self._log(f"responder {self.tag}: {heavy.stats_line(counts)}")
+                self._log(f"responder {self.tag}: {heavy.cpu_line()}")
         except Exception as exc:  # noqa: BLE001 - lines for the log; the tick goes on
             if not getattr(self, "_turns_failed", False):
                 self._turns_failed = True
@@ -5993,16 +6059,35 @@ class Responder:
 
     #: multi_llm.CommandGate of this process, when several LLM countries share the game.
     command_gate = None
+    #: pacer.Pacer (#1567): this country's part in the pace of an unattended game.
+    pacer = None
 
-    def close(self) -> None:
+    def hand_back(self) -> None:
+        """#1585: stop giving orders and give the fleets and wings back to the game's AI now. The
+        first thing a stop does (the tick loop's watch of the quit file, then ``close``): in
+        U1573B ENG's came 35 s after play-ai's ask, behind the parts of the closing that wait
+        for a save pass, a tree build or the channel. Once only; ``close`` does the rest."""
         self._stopping.set()
         if self.command_gate is not None:
             self.command_gate.stop()        # no order waits on, nor follows what is given back here
+        with self._hand_back_lock:
+            if self._handed_back:
+                return
+            self._handed_back = True
+        self._release_ai_filter()
+
+    _handed_back = False
+    _hand_back_lock = threading.Lock()
+
+    def close(self) -> None:
+        self.hand_back()
         self._chat_kick.set()
         committer = getattr(self, "_committer", None)
         if committer is not None and not committer.close():
             self._log(f"responder {self.tag}: the plan files were still being written at close")
-        for clock_part in (self.clock_peek, self.clock_hold, self.urgent_hold, self.clock_tool):
+        # the pacer last: the holds put back their speed first
+        for clock_part in (self.clock_peek, self.clock_hold, self.urgent_hold, self.clock_tool,
+                           self.pacer):
             try:
                 if clock_part is not None:
                     clock_part.close()       # a game this process paused is not left paused
@@ -6010,7 +6095,6 @@ class Responder:
                 pass
         if self.perception is not None:
             self.perception.stop()
-        self._release_ai_filter()
         # The wake consumer sees _stopping within its 0.5 s poll; a chat turn's commit in flight
         # finishes before the delivery it sends through closes. Both waits are bounded.
         # The commit thread is read under its lock: _queue_commit assigns it and starts it under

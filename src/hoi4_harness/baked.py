@@ -537,8 +537,10 @@ class Delivery:
         """The mod's route: the live channel, or the plan."""
         from . import live_routes, save_guard
 
-        save_guard.posted()        # #1455: no read before an order takes a save older than this
         name = str((order or {}).get("name") or "?")
+        # #1455: no read before an order takes a save older than this. #1588: by the order's
+        # name, for the reads its delivery can change (save_guard.APART)
+        save_guard.posted(name)
         if not self.enabled:
             why = "the live channel is off (no --live-channel)"
             return self._done(order, self._plan(name, why), why)
@@ -2344,7 +2346,13 @@ def start_context(user_dir: Path | None, game_dir: Path, index, tag: str, player
     try:
         if save != kept:            # the kept copy could not be written: read a fresh one there
             _copy_atomic(save, kept)
-        os.utime(kept)              # this session's file for world.fits' session filter
+        # this session's file for world.fits' session filter: stamped no earlier than the
+        # session itself, since the file clock can lag the time.time() it was stamped with
+        # (#1628: a touch within one tick of begin_campaign read as a save from before it)
+        from . import world as _W
+
+        now = max(time.time(), getattr(_W.CAMPAIGN, "started", 0.0) or 0.0)
+        os.utime(kept, (now, now))
         root = kept.parent.parent
         try:
             from . import world_file_view as V
@@ -2850,6 +2858,7 @@ class OwnView:
             self.observer = W.WorldObserver(self.tag, Path(path).parent, index=self.index,
                                             layer=self.layer, others=(self.other,),
                                             run_dir=self.run_dir)
+            self.observer.state_now = self._state       # #1591: for a read asked for ahead
         lines = self.observer.brief_lines(self._state())
         if self.observer.error:
             lines.append(f"(the save could not be read in full: {self.observer.error})")
@@ -3424,6 +3433,14 @@ class GameSight:
                 return
             from . import heavy
 
+            # #1572: not while the reader is at work (the save watch's own read, which takes
+            # the newest save itself): this thread would take the heavy turn only to wait.
+            # The next log pass looks again
+            lock = getattr(observer, "_refresh_lock", None)
+            if lock is not None:
+                if not lock.acquire(blocking=False):
+                    return
+                lock.release()
             beside, began = self._turn_holder(), time.monotonic()
             with heavy.turn(f"{getattr(observer, 'me', '') or 'the tree'}'s catch-up read"):
                 observer.refresh(state)         # #1553: a heavy job like the others

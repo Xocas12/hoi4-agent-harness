@@ -27,8 +27,10 @@ from test_baked_chat import AlwaysLive, World
 
 INTERCEPT = {"name": "wing_order", "arguments": {"action": "mission", "wing": 28,
                                                  "mission": "interception"}}
-UNDONE = ("The game's air AI changed it back: wing(s) [28] on interception. It was posted again "
-          "(undo 1 of 3) and stands, so giving it again yourself changes nothing")
+UNDONE = ("The game's air AI changed it back: wing(s) [28] on interception (the save shows mission "
+          "air superiority over region 7 at base 4). It was posted again "
+          "(undo 1 of 3); the next save shows whether it holds, and giving it again yourself "
+          "changes nothing")
 
 
 class Game:
@@ -178,8 +180,9 @@ def test_1459_only_the_units_the_llm_ordered_are_held():
     r(INTERCEPT)
     # the save has a task force of GER's too (7156, fleet 7157): never ordered, never named
     assert r.held_units() == [("wing", 28)]
-    assert r.keep_filter() == "the game's AI may not order: wing 28"
+    # #1622: the list went out in the order's own call, before its command: nothing new now
     assert game.lists() == [[_h(WING, 28)]]
+    assert r.keep_filter() == ""
     held = " ".join(anc.filter_text(r))
     assert "wing 28" in held and "7156" not in held
 
@@ -217,13 +220,13 @@ def test_1459_while_the_llm_is_offline_its_units_are_the_games_ais_and_then_its_
     # the pass after it: what the AI changed is given again at once and is not counted an undo
     lines = r.keep()
     assert lines == ["The game's AI while you were offline changed it back: wing(s) [28] on "
-                     "interception. It was posted again and stands, so giving it again yourself "
-                     "changes nothing"]
+                     "interception. It was posted again; the next save shows whether it holds, and "
+                     "giving it again yourself changes nothing"]
     assert len(game.commands()) == posted + 1
     assert r.book.claims[("wing", 28, "mission")].undone == 0
     assert r.book.text() == ["wing(s) [28] on interception: undone by the game's AI while you were "
-                             "offline, posted again; it stands, so giving it again yourself "
-                             "changes nothing"]
+                             "offline, posted again; the next save shows whether it holds, and "
+                             "giving it again yourself changes nothing"]
 
 
 def test_1459_the_responder_tells_the_route_when_the_llm_goes_offline_and_comes_back(monkeypatch):
@@ -270,16 +273,17 @@ def test_1459_the_llm_is_told_in_plain_words_when_the_ai_undoes_an_order():
     posted = len(game.commands())
     assert r.keep() == [UNDONE] and len(game.commands()) == posted + 1
     assert r.book.text() == ["wing(s) [28] on interception: undone by the game's air AI 1 "
-                             "time(s), posted again; it stands, so giving it again yourself "
-                             "changes nothing"]
+                             "time(s), posted again; the next save shows whether it holds, and "
+                             "giving it again yourself changes nothing"]
     assert r.take_news() == [UNDONE] and r.take_news() == []
 
 
 def test_1459_an_order_that_could_not_be_given_again_says_so_and_what_to_do():
     r, game, _t = ordered([save(mission=1)])
     game.refuse = "the wing is in combat"
-    assert r.keep() == ["The game's air AI changed it back: wing(s) [28] on interception. It "
-                        "could not be posted again (undo 1 of 3): the wing is in combat. Give the "
+    assert r.keep() == ["The game's air AI changed it back: wing(s) [28] on interception (the "
+                        "save shows mission air superiority over region 7 at base 4). It could "
+                        "not be posted again (undo 1 of 3): the wing is in combat. Give the "
                         "order again if you still want it"]
 
 
@@ -373,10 +377,10 @@ def test_1459_an_order_that_differs_or_has_no_standing_order_is_sent():
 
 
 def test_1459_a_fleets_area_is_in_force_only_when_it_is_the_whole_area():
-    w = anc.world(save(regions="50 51"), "GER")
+    w = anc.world(save(regions="50 51", tf_mission=1), "GER")    # on patrol (#1585: not reserve)
     plan = anc.plan_fleet({"action": "set_regions", "task_force": 7156, "region": 50}, w)
     assert anc.shows(w, "task_force", 7156, plan.check) and not anc.in_force(w, plan, 7156)
-    assert anc.in_force(anc.world(save(regions="50"), "GER"), plan, 7156)
+    assert anc.in_force(anc.world(save(regions="50", tf_mission=1), "GER"), plan, 7156)
     book = anc.Standing()
     book.claim(plan, w.hour)
     assert book.repeats(plan)

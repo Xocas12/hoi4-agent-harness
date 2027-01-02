@@ -757,6 +757,13 @@ def _normalise(result) -> tuple[bool, float, list[str], str]:
 #: world tree build (their locks, or a first parse of the save): past this it is answered "not
 #: ready" and the read goes on in its own thread, so the same look later takes its result.
 LOOK_BOUND_S = 20.0
+#: #1572: a tool call slower than this says in the log where its seconds went.
+SLOW_TOOL_S = 2.0
+#: #1612: the tools whose arguments go to the log whole (up to this many characters): what the
+#: model staged, dropped or changed in its plan. U1599A's grade could not quote the rule SOV's
+#: model wrote for wing 551 (rule air_fix): only the staging's summary was kept.
+PLAN_TOOLS = ("add_rule", "drop_rule")
+ARGS_LOG_CHARS = 6000
 #: How many looks keep their last answer for a look the bound stops (#637).
 LAST_LOOKS = 64
 
@@ -826,6 +833,8 @@ class ToolHost:
         #: Counts reset(): a call that began in an earlier turn is not staged in this one (#675).
         self.turn = 0
         self.look_bound_s = LOOK_BOUND_S
+        #: What the look made in this thread spent on its answer and on its text (``_record``).
+        self._spent = threading.local()
         #: Looks still running past the bound: key -> (thread, result box).
         self._looking: dict[tuple, tuple[threading.Thread, dict]] = {}
         #: Guards ``_looking``: looks run outside ``_lock`` and may overlap (#675).
@@ -886,7 +895,7 @@ class ToolHost:
         if strip_tool_prefix(name) in UNLOCKED_TOOLS:
             outcome = self._run(name, args)
             with self._lock:
-                return self._record(name, args, outcome, queued + time.monotonic() - started)
+                return self._record(name, args, outcome, queued + time.monotonic() - started, queued)
         with self._lock:
             if self.turn != turn:
                 outcome = Outcome(f"{name} not run: the turn it was sent in has ended; nothing "
@@ -896,7 +905,7 @@ class ToolHost:
                                   "nothing was staged", True)
             else:
                 outcome = self._run(name, args)
-            return self._record(name, args, outcome, queued + time.monotonic() - started)
+            return self._record(name, args, outcome, queued + time.monotonic() - started, queued)
 
     def _run(self, name: str, args) -> Outcome:
         try:
@@ -905,12 +914,28 @@ class ToolHost:
             return Outcome(f"{name} failed inside the harness ({type(exc).__name__}: {exc}); "
                            "nothing was staged", True)
 
-    def _record(self, name: str, args, outcome: Outcome, took: float) -> Outcome:
-        """Under ``_lock``: the call's row, its reply time and its log line."""
+    def _record(self, name: str, args, outcome: Outcome, took: float, queued: float = 0.0) -> Outcome:
+        """Under ``_lock``: the call's row, its reply time and its log line. A slow call gets a
+        second line (#1572): the seconds before it was taken up, and for a look the seconds of
+        its answer and of its text."""
         self.calls.append((name, args, outcome))
         self._timings.append((strip_tool_prefix(name), took))
         self._log(f"tool {name}: {'refused' if outcome.is_error else 'ok'} in {took:.2f} s: "
                   f"{outcome.text[:160]}")
+        if strip_tool_prefix(name) in PLAN_TOOLS:
+            try:
+                text = json.dumps(args, ensure_ascii=False, sort_keys=True, default=str)
+            except (TypeError, ValueError):
+                text = repr(args)
+            cut = "" if len(text) <= ARGS_LOG_CHARS else f" ... ({len(text)} characters in all)"
+            self._log(f"tool {name}: as the model gave it: {text[:ARGS_LOG_CHARS]}{cut}")
+        if took >= SLOW_TOOL_S:
+            parts = [f"{queued:.2f} s before the call was taken up"]
+            spent = getattr(self._spent, "look", None) if strip_tool_prefix(name) == "look" else None
+            if spent:
+                parts += [f"{seconds:.2f} s {what}" for what, seconds in spent]
+            self._log(f"tool {name}: where its {took:.2f} s went: " + ", ".join(parts))
+        self._spent.look = None
         return outcome
 
     def _call(self, name: str, args) -> Outcome:
@@ -1174,14 +1199,21 @@ class ToolHost:
             return Outcome("look is not available here; the views are files: Read views/ and "
                            "reference/", True)
         view, ident, facets = args["view"], args.get("id"), args.get("facets")
+        began = time.monotonic()
+        self._spent.look = None
 
         def read():
-            if facets:
-                try:
-                    return self.look_fn(view, ident, facets=facets)
-                except TypeError:           # a look without facets (no live channel)
-                    pass
-            return self.look_fn(view, ident)
+            from . import heavy
+
+            # #1572: a look is answered first. Until it is (three seconds at the most) no heavy
+            # job of this process is given its turn and one that pauses stands still
+            with heavy.urgent():
+                if facets:
+                    try:
+                        return self.look_fn(view, ident, facets=facets)
+                    except TypeError:           # a look without facets (no live channel)
+                        pass
+                return self.look_fn(view, ident)
 
         if str(view).lower() in LIVE_VIEWS:
             result = read()
@@ -1209,11 +1241,14 @@ class ToolHost:
                 if len(self._last_looks) >= LAST_LOOKS and key not in self._last_looks:
                     self._last_looks.pop(next(iter(self._last_looks)))
                 self._last_looks[key] = (result, time.monotonic())
+        answered = time.monotonic()
         text = result if isinstance(result, str) else json.dumps(result, ensure_ascii=False,
                                                                   indent=1, default=str)
         is_error = isinstance(result, dict) and set(result) == {"error"}
         if len(text) > self.look_chars:
             text = text[:self.look_chars] + "\n... (cut)"
+        self._spent.look = [("for the answer", answered - began),
+                            ("to write it out", time.monotonic() - answered)]
         return Outcome(text, is_error)
 
     def _bounded(self, key: tuple, read: Callable[[], object]) -> tuple[bool, object]:

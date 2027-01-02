@@ -33,7 +33,7 @@ from collections.abc import Callable
 from contextlib import nullcontext
 from dataclasses import dataclass
 
-from . import city_names
+from . import chanturn, city_names
 from .identifiers import ambiguous_state
 from .modlines import _fields
 
@@ -60,6 +60,79 @@ FALLBACK_WAIT_S = 3.0
 LOCK_WAIT_S = 4.0
 #: Lines of a map answer the look shows (the full sweep is ~1,081 states).
 MAP_ROWS = 60
+#: A look somebody waited for this long says in the log where its seconds went (#1624).
+SLOW_LOOK_S = 2.0
+#: The most orders a look names as still on their way to the game (#1624).
+ORDERS_NAMED = 6
+#: How long after its beginning a look somebody waits for still lets the front orders and
+#: the urgent orders given before it be run first (#1624). They are the next posts of the
+#: live queue, one a game hour: two seconds is two or three of them at the speed of a
+#: four-country war. Longer, and a turn's looks do not fit their 10 s: in the live run
+#: U1599A a front intent's ten orders took 21 s to go out.
+ORDERS_FIRST_S = 2.0
+ORDERS_POLL_S = 0.02
+#: The seconds this thread's questions to the game have taken since it last asked for a count.
+_SPENT = threading.local()
+
+
+def spent_asking(reset: bool = False) -> float:
+    """The seconds this thread has waited for the game's answers (``LiveSight.ask``) since the
+    count was last started again (``reset``). A slow look says it in the log (#1572): a look
+    waits up to ``LOCK_WAIT_S`` for the channel, ``BUSY_WAIT_S`` for a post the channel turned
+    down and ``FALLBACK_WAIT_S`` for the save's screen, 11 s when every one runs out."""
+    spent = getattr(_SPENT, "asked", 0.0)
+    if reset:
+        _SPENT.asked = 0.0
+    return spent
+
+
+#: The clock a look's parts are measured on. ``time.monotonic`` steps 15.6 ms on Windows
+#: before Python 3.13, so a post of 2 ms counted as none and the parts did not add up.
+_fine = time.perf_counter
+
+
+def _count(part: str, seconds: float) -> None:
+    parts = getattr(_SPENT, "parts", None)
+    if parts is None:
+        parts = _SPENT.parts = {}
+    parts[part] = parts.get(part, 0.0) + max(0.0, seconds)
+
+
+def spent_parts(reset: bool = False) -> dict[str, float]:
+    """Where this thread's looks spent their seconds since the count was last started again
+    (#1624): ``clock`` (a held game run for the look and paused again), ``line`` (waiting for
+    the channel's turn), ``post`` (from the turn to the answer: the question written, the
+    game's hour, the answer read), of which ``game`` is the game's own part (from the
+    question complete to its ack), ``save`` (waiting for the newest save's screen) and
+    ``orders`` (letting the front orders given before the look be run first)."""
+    parts = dict(getattr(_SPENT, "parts", None) or {})
+    if reset:
+        _SPENT.parts = {}
+    return parts
+
+
+def count_into(parts: dict) -> None:
+    """This thread's looks count their seconds into ``parts`` from now on. A turn's looks run
+    in a thread of their own, and the turn reads the dict when it stops waiting for them."""
+    _SPENT.parts = parts
+
+
+def where_words(parts: dict[str, float]) -> str:
+    """``spent_parts`` in words, for a log line."""
+    clock, line, post, orders = (parts.get(key, 0.0) for key in ("clock", "line", "post", "orders"))
+    game, save = min(parts.get("game", 0.0), post), parts.get("save", 0.0)
+    return (f"{line:.2f} s in line for the channel, {post - game:.2f} s to write the "
+            f"questions and read the answers, {game:.2f} s for the game to answer, "
+            f"{clock:.2f} s for the clock, {save:.2f} s for the save's screens, "
+            f"{orders:.2f} s for earlier front orders to be run")
+
+
+def where_line(took: float, parts: dict[str, float]) -> str:
+    """One line for the log: where a look's ``took`` seconds went (``spent_parts``)."""
+    rest = max(0.0, took - sum(parts.get(key, 0.0) for key in ("clock", "line", "post", "save",
+                                                                "orders")))
+    return f"look now: where its {took:.2f} s went: {where_words(parts)}, {rest:.2f} s besides"
+
 
 _ARG_NAMES = tuple(f"s{i}" for i in range(STATES_PER_POST))
 #: The buildings the sights line carries a damaged level for (#829): ``<key>_d``.
@@ -348,7 +421,11 @@ class LiveSight:
     else why not. ``index``: the playset index (names, provinces). ``intel()``: the ledger,
     ``{tag: {"civilian", "army", "navy", "air"}}`` (fog.intel_for). ``memory()``: the game's
     memory route (memsight.MemSight) or None; it answers a screen only with fields the calibration
-    confirmed for the running build, and says which it could not."""
+    confirmed for the running build, and says which it could not. ``block`` may also give
+    ``{"why": ...}`` when the answer could not be read (#1624). ``log``: a line for the
+    responder's log. ``orders(ago, first)``: the names of this country's orders given
+    ``ago`` seconds ago or longer that the game has not run yet; with ``first`` only the front
+    orders and the urgent ones, which the live queue posts before anything else."""
 
     def __init__(self, tag: str, post: Callable, block: Callable[[int], dict | None], *,
                  why_not: Callable[[], str | None] = lambda: None, index=None,
@@ -356,8 +433,11 @@ class LiveSight:
                  sleep: Callable[[float], None] = time.sleep,
                  monotonic: Callable[[], float] = time.monotonic,
                  memory: Callable[[], object] | None = None,
-                 wait: Callable[[threading.Event, float], bool] = threading.Event.wait):
+                 wait: Callable[[threading.Event, float], bool] = threading.Event.wait,
+                 log: Callable[[str], None] | None = None,
+                 orders: Callable[[float, bool], list[str]] | None = None):
         self.tag = tag.upper()
+        self.log, self.orders = log, orders
         #: The memory route (#574): ``memory()`` gives a memsight.MemSight, or None.
         self.memory = memory
         self.post, self.block, self.why_not = post, block, why_not
@@ -388,6 +468,19 @@ class LiveSight:
         return _Peeking(self, why)
 
     def ask(self, short: str, args: dict, peek: bool = False) -> Answer:
+        """One question to the game. The seconds it takes are added up for the thread's look
+        (``spent_asking``, #1572: a slow look says how long it waited for the game)."""
+        began = time.monotonic()
+        try:
+            # #1624: on the channel a question somebody waits for is a look's, and any other
+            # (the watch list's cadence) a background post. Inside a look or a turn's looks
+            # the lane is theirs already.
+            with chanturn.look() if peek else chanturn.background():
+                return self._ask_or_peek(short, args, peek)
+        finally:
+            _SPENT.asked = getattr(_SPENT, "asked", 0.0) + time.monotonic() - began
+
+    def _ask_or_peek(self, short: str, args: dict, peek: bool = False) -> Answer:
         batch = getattr(self._batch, "now", None)
         if peek and batch is not None:
             # inside a turn's one peek: live while it is open, and no new one after it
@@ -400,7 +493,11 @@ class LiveSight:
             elif answer.block is None and self.peek.refused:
                 answer.why = f"{answer.why}; {self.peek.refused}"
             return answer
-        opened = bool(peek and self.peek is not None and self.peek.open(f"look {short}"))
+        opened = False
+        if peek and self.peek is not None:
+            began = _fine()
+            opened = bool(self.peek.open(f"look {short}"))
+            _count("clock", _fine() - began)
         if not opened:
             answer = self._ask(short, args)
             refused = getattr(self.peek, "refused", "") if peek and self.peek is not None else ""
@@ -413,7 +510,9 @@ class LiveSight:
             return self._ask(short, args, wait_s=PEEK_WAIT_S, timeout_s=PEEK_POST_TIMEOUT_S,
                              keep=self.peek.keep)
         finally:
+            began = _fine()
             self.peek.shut(session)
+            _count("clock", _fine() - began)
 
     def _ask(self, short: str, args: dict, wait_s: float = BUSY_WAIT_S,
              timeout_s: float = POST_TIMEOUT_S, keep: Callable[[], None] | None = None) -> Answer:
@@ -437,9 +536,13 @@ class LiveSight:
                 if getattr(got, "ok", 0) != 1:
                     return Answer(None, f"the game did not run the look (ok={getattr(got, 'ok', None)}: "
                                         "is the installed mod older than this harness?)")
+                self._answered()
                 block = self.block(int(got.seq))
-                if block is None:
-                    return Answer(None, "the game answered but its lines were not in the log")
+                if block is None or "lines" not in block:
+                    # ``why``: the answer could not be read, which is another thing than
+                    # lines the log does not have (#1624)
+                    return Answer(None, (block or {}).get("why")
+                                  or "the game answered but its lines were not in the log")
                 self.asked += 1
                 return Answer(parse(block["lines"]), None, self.clock())
             if name == "NotReady" and getattr(got, "transient", False) and self.monotonic() < deadline:
@@ -477,7 +580,10 @@ class LiveSight:
                     threading.Thread(target=self._render, args=(fallback, key, *running),
                                      name="look-save-screen", daemon=True).start()
             done, box = running
-            if done.is_set() or self.wait(done, max(0.0, deadline[0] - self.monotonic())):
+            began = _fine()
+            ready = done.is_set() or self.wait(done, max(0.0, deadline[0] - self.monotonic()))
+            _count("save", _fine() - began)
+            if ready:
                 if "error" in box:
                     raise box["error"]
                 return box["screen"]
@@ -617,9 +723,96 @@ class LiveSight:
              facets=None, peek: bool = False) -> dict:
         """The answer to ``look view=now id=<ident>``: always with ``as_of`` and ``source``.
 
-        ``peek``: when the harness holds the game paused, let it run for this look (#545). When
-        the look still cannot be answered live, the answer is the newest save's, for every state
-        asked, and says so with that save's date: never nothing."""
+        ``peek``: somebody waits for this look (the model's own, a turn's). When the harness
+        holds the game paused, it is let run for the look (#545). On the channel the look
+        goes ahead of the background posts and of the orders that ask for it after the look
+        began (#1624, chanturn.py). The front orders and urgent orders given before it are
+        let run first (``_orders_first``), and every order given before it that the game
+        had not run when it was answered is named in the answer, so that it is not read as
+        what those orders did. A slow look says in the log where its seconds went. When the
+        look still cannot be answered live, the answer is the newest save's, for every
+        state asked, and says so with that save's date: never nothing."""
+        if not peek:
+            return self._answer(ident, fallback, facets, peek)
+        inside = self.__dict__.setdefault("_waited_for", threading.local())
+        if getattr(inside, "on", False):
+            return self._answer(ident, fallback, facets, peek)     # a part of a list look
+        began, before = chanturn.clock(), spent_parts()
+        inside.on, inside.names = True, None
+        try:
+            with chanturn.look(began):
+                # one of a turn's looks counts from the beginning of them all
+                inside.since = chanturn.lane()[1] or began
+                self._orders_first(inside.since)
+                out = self._answer(ident, fallback, facets, peek)
+                names = inside.names if inside.names is not None else self._pending(inside.since)
+        finally:
+            inside.on = False
+        out = self._with_orders(out, names)
+        took = chanturn.clock() - began
+        log = getattr(self, "log", None)
+        if took >= SLOW_LOOK_S and log is not None:
+            now = spent_parts()
+            log(where_line(took, {key: now[key] - before.get(key, 0.0) for key in now}))
+        return out
+
+    def _orders_first(self, since: float) -> None:
+        """#1624: the front orders and the urgent orders of this country given before this
+        look began (``since``, ``chanturn.clock()``) are the live queue's next posts. The
+        look lets them be run first, until ``ORDERS_FIRST_S`` after its beginning, so that
+        it shows what they did. Not while the channel takes no post (a paused game, a
+        channel still locating): the orders wait for that, a look does not."""
+        orders = getattr(self, "orders", None)
+        if orders is None:
+            return
+        monotonic = getattr(self, "monotonic", time.monotonic)
+        began, left = monotonic(), ORDERS_FIRST_S - (chanturn.clock() - since)
+        try:
+            while (monotonic() - began < left and orders(chanturn.clock() - since, True)
+                   and self.why_not() is None):
+                getattr(self, "sleep", time.sleep)(ORDERS_POLL_S)
+        except Exception:  # noqa: BLE001 - a courtesy to the orders, never a failed look
+            pass
+        if monotonic() > began:
+            _count("orders", monotonic() - began)
+
+    def _pending(self, since: float) -> list[str]:
+        """The orders of this country given before the look that began at ``since`` and not
+        run by the game now, by name."""
+        orders = getattr(self, "orders", None)
+        if orders is None:
+            return []
+        try:
+            return [str(name) for name in orders(chanturn.clock() - since, False)]
+        except Exception:  # noqa: BLE001 - a note, never a failed look
+            return []
+
+    def _answered(self) -> None:
+        """A question of this thread's look has its answer (called under the question's own
+        hold of the channel, ``for_responder``): the orders the game had not run then are
+        the ones the look names. The first answer's, because a later question may show an
+        order the first one does not."""
+        inside = self.__dict__.get("_waited_for")
+        if inside is not None and getattr(inside, "on", False) and inside.names is None:
+            inside.names = self._pending(inside.since)
+
+    @staticmethod
+    def _with_orders(out, names: list[str]):
+        """#1624: ``out`` with the orders given before the look that the game had not run
+        when it was answered, right after its as-of (an answer cut for its length keeps
+        them). Such an order may still wait behind others in the live queue, and the answer
+        must not be read as what it did."""
+        if not names or not isinstance(out, dict) or set(out) == {"error"}:
+            return out
+        head = {key: out[key] for key in ("as_of", "source") if key in out}
+        note = {"count": len(names), "orders": names[:ORDERS_NAMED],
+                "note": "given before this look and not run by the game when it was answered "
+                        "(they wait for the live channel): nothing in this answer shows what "
+                        "they do; look again in a few seconds"}
+        return {**head, "orders_on_their_way": note,
+                **{key: value for key, value in out.items() if key not in head}}
+
+    def _answer(self, ident, fallback, facets, peek: bool) -> dict:
         if isinstance(ident, str) and ":" in ident and facets is None:
             ident, _, tail = ident.partition(":")
             facets = [f.strip() for f in tail.split(",") if f.strip()]
@@ -1037,7 +1230,9 @@ class _Peeking:
     def __enter__(self) -> bool:
         if self.peek is None or getattr(self.sight._batch, "now", None) is not None:
             return False                               # no peek, or already inside a turn's
+        began = _fine()
         self.opened = bool(self.peek.open(self.why))
+        _count("clock", _fine() - began)
         if self.opened:
             self.sight.peeks += 1
             self.session = getattr(self.peek, "session", None)
@@ -1048,7 +1243,9 @@ class _Peeking:
         if getattr(self.sight._batch, "now", None) is self:
             self.sight._batch.now = None
             if self.opened:
+                began = _fine()
                 self.peek.shut(self.session)
+                _count("clock", _fine() - began)
 
 
 def for_responder(tag: str, delivery, index=None) -> LiveSight:
@@ -1056,36 +1253,73 @@ def for_responder(tag: str, delivery, index=None) -> LiveSight:
     from . import fog
     from .memchannel import NotReady
 
+    #: Per thread: the answer to its last question, ``(seq, block)``, read under the hold of
+    #: the channel the question was asked under.
+    kept = threading.local()
+
     def post(name, args, timeout_s):
         session = delivery.session
+        kept.answer = None
         lock = getattr(session, "lock", None)
         if lock is None:
             return session.post(tag, name, args, timeout_s=timeout_s)
+        began = _fine()
         if not lock.acquire(timeout=LOCK_WAIT_S):          # re-entrant: post takes it again (#614)
+            _count("line", _fine() - began)
             return NotReady(f"the live channel was busy with another post for {LOCK_WAIT_S:.0f} s",
                             transient=False)
         try:
-            return session.post(tag, name, args, timeout_s=timeout_s)
+            mine = _fine()
+            _count("line", mine - began)
+            got = session.post(tag, name, args, timeout_s=timeout_s)
+            _count("post", _fine() - mine)
+            if type(got).__name__ in ("Ack", "Timeout"):
+                _count("game", float(getattr(got, "wall_s", 0.0) or 0.0))
+            if type(got).__name__ == "Ack":
+                # #1624: the answer's lines are read here, under the question's own hold. Read
+                # under a second one, the look stood in line again behind whatever had asked
+                # meanwhile: twice in the live run U1599A for 4 s, after which the answer
+                # the game had given was dropped for the save's picture.
+                channel = getattr(session, "channels", {}).get(tag.upper())
+                if channel is not None:
+                    kept.answer = (int(got.seq), channel.sight(int(got.seq)))
+                sight._answered()       # and which orders the game had not run by now
+            return got
         finally:
             lock.release()
 
     def block(seq):
+        answer, kept.answer = getattr(kept, "answer", None), None
+        if answer is not None and answer[0] == seq:
+            return answer[1]
         session = delivery.session
         channel = getattr(session, "channels", {}).get(tag.upper()) if session is not None else None
         if channel is None:
             return None
-        # the poll thread's _feed appends to the same deque
+        # a question not asked through ``post`` above; the poll thread's _feed appends to
+        # the same deque
         if not session.lock.acquire(timeout=LOCK_WAIT_S):
-            return None
+            return {"why": "the game answered, but the live channel was busy with another post "
+                           f"for {LOCK_WAIT_S:.0f} s and the answer could not be read"}
         try:
             return channel.sight(seq)
         finally:
             session.lock.release()
+
+    def orders(ago: float, first: bool = False) -> list[str]:
+        """The orders of this country given ``ago`` seconds ago or longer that the game has
+        not run (``LiveQueue.given_ago``), by name."""
+        given = getattr(getattr(delivery, "queue", None), "given_ago", None)
+        if given is None:
+            return []
+        return [str((item.order or {}).get("name") or "?") for item in given(ago, first)]
 
     def memory():
         from . import memsight
 
         return memsight.for_session(delivery.session, tags=getattr(index, "tags", None))
 
-    return LiveSight(tag, post, block, why_not=delivery.why_not_live, index=index,
-                     intel=lambda: fog.intel_for(tag), memory=memory)
+    sight = LiveSight(tag, post, block, why_not=delivery.why_not_live, index=index,
+                      intel=lambda: fog.intel_for(tag), memory=memory,
+                      log=getattr(delivery, "_log", None), orders=orders)
+    return sight

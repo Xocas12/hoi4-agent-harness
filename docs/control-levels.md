@@ -126,6 +126,54 @@ it, whatever `pause` says.
 (`--pause MODE` to try one; `--json` gives `pause` and `pausing`). The start log of each responder
 prints the same line for its own game.
 
+## Pace: the speed of a game nobody plays (#1567)
+
+With nobody playing a country, `pace=auto` (the default) lowers the game speed while an LLM country
+is behind and raises it again once all keep up. Say it in the same places as `pause`: `--pace
+auto|off` on `play-ai` and `baked`, `pace=off` in `--control` or `HOI4_CONTROL`, `"pace": "off"` in
+the control file. The setup window has no field for it, as a game started from it always has a
+player. `off` never changes the speed.
+With a person playing a country, or a clock a person owns, it does nothing whatever it says.
+
+| the countries at war with something to decide | one of them slows the game | the median of them all slows it |
+|---|---|---|
+| age of the save their picture of the world is from | over 7 game days | over 3 |
+| age of the save their pages are from | over 30 | over 10 |
+| a planning turn that is wanted and not finished | over 15 | |
+
+The median is taken over the last 2 to 3 minutes. A delay is wall time, so an age in game days grows
+with the speed: in war the game goes a step faster only when those ages would stay within the same
+limits at the faster speed (#1579).
+
+In peace, or when nothing called for a planning turn in the last 10 game days, only very old
+pictures count (over 45 game days, pages 90).
+
+- A war begins at the slowest speed expected to run at 130 game days an hour or more. The rules
+  above take over once every country at war has read a newer save and has its pages (10 minutes at
+  the longest). In peace a game begins at the speed it was given (#1614).
+- One speed below that (speed 1, about 70 game days an hour) is used at that start, and in war for 1
+  to 3 minutes when a country's picture is expected to be over 7 game days old before its next one.
+  Only while the whole run, holds included, still averages 150 game days an hour by projection; the
+  log says when it does not. The totals give the share of the time spent so (#1618).
+- It changes the speed (1 to 5) through the command DLL, never with a pause, and does nothing while
+  a clock hold stands.
+- It goes down to the highest speed expected to be slow enough, but not to one expected to run
+  under 130 game days an hour, but for the stretches above. What a speed will give is worked out from the pace of the game being
+  played, so a slow PC is slowed less, or not at all. It goes up one step at a time (in
+  peace after a minute in which every country kept up), and waits longer after a step that had to
+  be taken back.
+- A country that is stopped, offline or has capitulated is not waited for, nor is a figure that has
+  not moved for 10 running minutes. The log says so.
+- A speed set with `hoi4-harness clock speed N`, or by an LLM's `game_clock`, is the new top speed.
+  A speed changed in the game by somebody watching is left alone from then on, until
+  `hoi4-harness clock speed N`.
+- One responder of the session does this; another takes over when it stops, and the last one puts
+  the top speed back. The log and `python -m hoi4_harness.speed5` give the pace, the time below the
+  top speed with its reasons, for each speed the median and worst ages, and the seat
+  file writes that failed.
+
+A soak keeps its `--speed` (`-- --pace auto` turns this on); `--strict` runs the defaults.
+
 ## What the LLM sees
 
 The planner's tools follow the profile: a domain at `ai` has no tool, `add_rule` lists only the

@@ -185,9 +185,25 @@ Against the game's AI, which runs the country and re-plans:
   planning cycle (96 hours for wings, 120 for task forces), each undo is counted, and after 3
   undos the claim is dropped and the LLM is told, in the view's news, that the order does not
   hold. `release` hands units back. A rebase is not a claim (it is a transfer under way).
+  The route keeps the move, and puts it over a save asked for before it: the wing is on its
+  way to the ordered base, with no mission and no region. The next mission, period,
+  aggressiveness or rebase for that wing is placed by the save in hand, and a mission so
+  ordered waits for the wing's arrival; a region and a cancelled rebase are placed by a save
+  asked for after the rebase, which shows whether the transfer is still under way (#1588).
   Each undo is told to the LLM in plain words, in its next planning prompt and its next chat
-  prompt as well as in the view: who changed it back, that it was posted again and stands (or why
-  it could not be, and to give it again). The planning prompt carries the newest 12 such lines
+  prompt as well as in the view: who changed it back, that it was posted again and that the next
+  save shows whether it holds (or why it could not be, and to give it again). An area order whose
+  task force the save shows in another fleet, or put in reserve after it was in force, ends as
+  the AI's undo and is not posted again; so does an order waiting on a rebase when the wing
+  arrives at another base than the ordered one. An order for more units than one command
+  carries is posted in parts. "Not taken" is one note per order, counted per unit (#1576).
+  When the game takes some parts and refuses a later one, the parts it took stand: they are
+  claimed and followed, and the answer names the units the refused part held (#1585). A
+  region for a wing the last save shows in transfer, and an area for a task force in reserve,
+  are refused before posting, with what to do instead (#1585).
+  A mission or region given after the LLM's own rebase waits for that rebase even when the
+  save it was placed by does not show the transfer yet, and is posted again on arrival; a
+  rebase that never begins ends it as not taken (#1606). The planning prompt carries the newest 12 such lines
   until a planning turn has finished with them. A repeat of a standing order (the same command and setting for every unit named) is
   answered "already in force" and not sent when the save read for it shows the order in force;
   that save was asked for after the harness's last post, so after any re-post. Otherwise the

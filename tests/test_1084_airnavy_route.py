@@ -158,7 +158,8 @@ def test_1084_plans_carry_the_layouts_values_and_the_agreeing_steering():
     p = anc.plan_fleet({"action": "home_base", "task_force": 7156, "province": 241}, w)
     assert p.values == {"tf_id": 7157, "naval_base": 241, "move": 0}   # the fleet, not the task force
     for p in (anc.plan_wing({"action": "rebase", "wing": 28, "base": 9}, w),
-              anc.plan_fleet({"action": "add_region", "task_force": 7156, "region": 50}, w)):
+              anc.plan_fleet({"action": "add_region", "task_force": 7156, "region": 50},
+                             anc.world(save(tf_mission=1), "GER"))):   # not in reserve (#1585)
         cmdchannel.recipe_for(p.command, allow_static=True, class_tests=True, **p.values)
 
 

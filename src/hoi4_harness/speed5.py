@@ -352,6 +352,7 @@ def measure(rows: list[dict], usage: list[dict] | None = None, decisions: list[d
         "react_urgent_hours": _stats(per_wake["urgent"]), "react_other_hours": _stats(per_wake["other"]),
         "wakes_unanswered": per_wake["unanswered"], "reflex_wakes": per_wake["reflex"],
         "plan_wait_s": _stats([r["wait_s"] for r in decided if isinstance(r.get("wait_s"), (int, float))]),
+        "pace": _pace_lines(rows), "slots": _slot_waits(rows),
         "plan_stalls": sum(1 for r in rows if r.get("kind") == "plan_stall"),
         "urgent_turns": {"seconds": _stats([r.get("seconds") or 0.0 for r in urgent_turns]),
                          "timed_out": sum(1 for r in urgent_turns if r.get("timed_out"))},
@@ -369,6 +370,30 @@ def measure(rows: list[dict], usage: list[dict] | None = None, decisions: list[d
         "target": {"held_share": TARGET_HELD_SHARE, "hold_max_s": TARGET_HOLD_MAX_S,
                    "urgent_median_h": TARGET_URGENT_MEDIAN_H},
     }
+
+
+def _slot_waits(rows: list[dict]) -> dict:
+    """What this country's background turns waited for a model slot (#1575), by role: turns,
+    seconds in all, the longest, and the turns that gave up and ran without one."""
+    out: dict[str, dict] = {}
+    for r in rows:
+        if r.get("kind") == "slot_wait" and isinstance(r.get("seconds"), (int, float)):
+            row = out.setdefault(str(r.get("role")), {"n": 0, "s": 0.0, "max": 0.0, "without": 0})
+            row["n"] += 1
+            row["s"] = round(row["s"] + r["seconds"], 1)
+            row["max"] = max(row["max"], r["seconds"])
+            row["without"] += not r.get("got")
+    return out
+
+
+def _pace_lines(rows: list[dict]) -> list[str]:
+    """What the pace control did (#1567): its last totals in this country's timeline. Only the
+    responder that kept the speed has them."""
+    from . import pacer
+
+    last = next((r["total"] for r in reversed(rows)
+                 if r.get("kind") == "pace" and isinstance(r.get("total"), dict)), None)
+    return pacer.totals(last) if last else []
 
 
 def event_counts(decisions: list[dict]) -> dict:
@@ -456,6 +481,15 @@ def text(rep: dict[str, dict]) -> str:
                      + (f" = {100 * share:.1f}% of the wall time" if share is not None else "")
                      + f" (paused {m['paused_s'] / 60:.1f} min, slowed {m['slowed_s'] / 60:.1f} min); "
                      f"longest {m['longest_s']:g} s, {m['over_target']} over {TARGET_HOLD_MAX_S:g} s")
+        if m.get("slots"):
+            lines.append(f"  waits for a model slot: {sum(x['s'] for x in m['slots'].values()) / 60:.1f}"
+                         " min in all; " + "; ".join(
+                             f"{role} {x['s'] / 60:.1f} min over {x['n']} turns, longest {x['max']:g} s"
+                             + (f", {x['without']} ran without one" if x["without"] else "")
+                             for role, x in sorted(m["slots"].items())))
+        if m.get("pace"):
+            lines.append("  pace control:")
+            lines += [f"    {line}" for line in m["pace"]]
         if m["own_pauses"]["n"]:
             lines.append(_line("the model's own pauses (not counted)", m["own_pauses"]))
         if m["by_reason"]:

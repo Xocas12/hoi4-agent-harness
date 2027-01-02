@@ -169,6 +169,9 @@ hoi4-harness play-ai --me HAI --ai GER --clock harness --command-dll   # a rehea
   pauses the game while a country decides and runs it at speed 1 while its orders are delivered;
   `slow` keeps it at speed 1 throughout; `off` holds nothing and leaves the countries only the
   speed; `own` is `urgent` for alerts about the country itself only.
+- `--pace auto|off`: in a game nobody plays, `auto` (the default) lowers the game speed while an LLM
+  country is behind and raises it when all keep up. With a person playing it does nothing
+  ([control-levels.md](control-levels.md)).
 - `--pause urgent` (the unattended default) is for a game that runs at speed 5
   ([speed5.md](speed5.md), #647). Only
   a planning turn that an urgent alert woke (war declared on or by the country, a capitulation on

@@ -156,8 +156,13 @@ def _block_at(text: str, key: str) -> str | None:
     """The root block ``key={...}`` (at column 0), braces included; None without one.
 
     str.find, not a multiline regex: on an 88 MB save the regex took 1.0-1.3 s per key, the find
-    takes a few ms."""
-    memo = (id(text), len(text), key)
+    takes a few ms.
+
+    The block is kept under what the text says (readings.mark), not under ``id(text)``: nothing
+    here holds the text, so a later save of the same length can lie where it lay (#1591)."""
+    from . import readings
+
+    memo = (*readings.mark(text), key)
     if memo in _BLOCKS:
         return _BLOCKS[memo]
     if len(_BLOCKS) > 16:
@@ -493,13 +498,18 @@ def picture(text: str) -> dict:
     PICTURES_KEPT texts): ``air``, ``bases`` (base id -> state), ``base_info``, ``fleets``,
     ``admirals``, ``dominance``, ``sunk_convoys``, ``combats``, ``date``; ``contacts(tag)`` reads
     one country's air record."""
+    # by identity: ``contacts`` holds the text for as long as its picture is kept, so no other
+    # text can have its id meanwhile
     key = (id(text), len(text), text[:256], text[-64:])
     got = _PICTURE.pop(key, None)               # taken out and put back: most recently used last
     if got is None:
-        air, bases = read_air(text)
+        from . import readings
+
+        # #1591: the save worker's, when it has read this save for the detectors
+        data, contacts = readings.sent(text, "air_navy.picture") or (read_picture(text), {})
+        contacts = dict(contacts)               # contacts_of adds to it: the one sent stays as it is
         while len(_PICTURE) >= PICTURES_KEPT:
             hooks.drop_oldest(_PICTURE)
-        contacts: dict[str, dict] = {}
 
         def contacts_of(tag: str, _text=text, _cache=contacts) -> dict[int, list[dict]]:
             if tag not in _cache:
@@ -507,13 +517,25 @@ def picture(text: str) -> dict:
             return _cache[tag]
 
         contacts_of.save_text = text        # for _keep_pictures
-        got = {"air": air, "bases": bases, "base_info": read_air_bases(text),
-               "fleets": read_fleets(text), "admirals": read_admirals(text),
-               "dominance": read_dominance(text), "sunk_convoys": read_sunk_convoys(text),
-               "combats": read_naval_combats(text), "date": save_date(text),
-               "contacts": contacts_of}
+        got = {**data, "contacts": contacts_of}
     _PICTURE[key] = got
     return got
+
+
+def read_picture(text: str) -> dict:
+    """``picture`` read from the text, without ``contacts``."""
+    air, bases = read_air(text)
+    return {"air": air, "bases": bases, "base_info": read_air_bases(text),
+            "fleets": read_fleets(text), "admirals": read_admirals(text),
+            "dominance": read_dominance(text), "sunk_convoys": read_sunk_convoys(text),
+            "combats": read_naval_combats(text), "date": save_date(text)}
+
+
+def picture_to_send(text: str, me: str) -> tuple[dict, dict]:
+    """What the save worker sends of ``picture`` (readings.of_text): all of it but ``contacts``,
+    and the contacts ``me`` has."""
+    got = picture(text)
+    return ({k: v for k, v in got.items() if k != "contacts"}, {me: got["contacts"](me)})
 
 
 @hooks.by_text

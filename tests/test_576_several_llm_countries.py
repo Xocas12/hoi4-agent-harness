@@ -82,31 +82,22 @@ def test_576_background_turns_share_the_slots_and_chat_never_waits(tmp_path):
 def test_576_a_slot_left_by_a_dead_process_is_taken_over(tmp_path):
     folder = tmp_path / "slots"
     folder.mkdir()
-    (folder / "slot-0.lock").write_text("999999 deadbeef")
-    old = time.time() - 60
-    os.utime(folder / "slot-0.lock", (old, old))
-    slots = multi_llm.ModelSlots(folder, 1, wait_s=0.5, alive=lambda pid: False)
+    (folder / "slot-0.lock").write_text("999999 deadbeef")      # an older version's, too
+    slots = multi_llm.ModelSlots(folder, 1, wait_s=0.0)
     with slots.hold("plan") as path:
-        assert path is not None and path.read_text().split()[0] == str(os.getpid())
+        assert path is not None and slots.busy() == 1           # at once
 
 
-def test_576_a_slot_still_being_written_is_not_taken_over(tmp_path):
-    folder = tmp_path / "slots"
-    folder.mkdir()
-    (folder / "slot-0.lock").write_text("")       # another process between open and write
-    slots = multi_llm.ModelSlots(folder, 1, wait_s=0.3, alive=lambda pid: False)
-    with slots.hold("plan") as path:
-        assert path is None                       # it waited and ran without a slot
-    assert (folder / "slot-0.lock").read_text() == ""
-
-
-def test_576_a_turn_does_not_release_a_slot_taken_over_from_it(tmp_path):
-    folder = tmp_path / "slots"
-    slots = multi_llm.ModelSlots(folder, 1, wait_s=0.3)
-    with slots.hold("plan") as path:
-        path.unlink()                              # judged stale and taken by another turn
-        path.write_text("4242 another")
-    assert path.read_text() == "4242 another"
+def test_576_a_turn_that_never_ends_gives_its_slot_back_and_not_the_next_ones(tmp_path):
+    said = []
+    hung = multi_llm.ModelSlots(tmp_path, 1, stale_s=0.1, log=said.append)
+    other = multi_llm.ModelSlots(tmp_path, 1, wait_s=5.0)
+    with hung.hold("plan"):
+        inner = other.hold("plan")
+        assert inner.__enter__() is not None                    # free after stale_s
+    assert other.busy() == 1                                    # the hung turn's end leaves it
+    inner.__exit__(None, None, None)
+    assert other.busy() == 0 and "still runs after" in said[-1]
 
 
 def test_576_a_plan_job_takes_its_slot_before_it_holds_the_clock(tmp_path, monkeypatch):

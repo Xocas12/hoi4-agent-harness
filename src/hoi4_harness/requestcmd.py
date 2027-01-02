@@ -42,8 +42,8 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
-from . import cmdchannel, game_calendar, person_requests, unasked
-from .deskcmd import SAVE_WAIT_S, EventRoute, Refused, RequestRoute, _Filter
+from . import cmdchannel, game_calendar, person_requests, save_guard, unasked
+from .deskcmd import SAVE_WAIT_S, EventRoute, Refused, RequestRoute, _Filter, save_for
 from .prodcmd import NotNow
 
 ANSWER = "CIncomingDiplomaticActionActingCommand"
@@ -399,7 +399,8 @@ class HeldRequestRoute(_Filter, RequestRoute):
 
         def run() -> None:
             try:
-                text = self._save(channel)
+                # #1572: a save asked for after the newest of these requests was heard of
+                text = save_for(self, channel, after=getattr(self, "_heard", None))
             except Exception as exc:  # noqa: BLE001 - asked again; the last call says what is missing
                 self._read_after = self._clock() + SAVE_RETRY_S
                 self._log(f"requests {self.tag}: no save to read the waiting requests in: {exc}")
@@ -452,6 +453,7 @@ class HeldRequestRoute(_Filter, RequestRoute):
             one = self.waiting.get(asked.id)
             if asked.answer == 0:
                 if one is None and handle not in self.let_go:
+                    self._heard = save_guard.now()      # #1572: no older save shows this one
                     self.waiting[asked.id] = Waiting(asked, today, self._clock(),
                                                      person_requests.KINDS.get(asked.kind, ""),
                                                      tags.get(asked.sender, ""),

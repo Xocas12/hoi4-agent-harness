@@ -105,6 +105,46 @@ def player(text: str) -> str | None:
     return m.group(1) if m else None
 
 
+def _unit_handle(kind: str, ident: int) -> int:
+    """#1620: the filter list's handle of a unit (a fleet's has the task force's type)."""
+    from .airnavy_cmd import TF_TYPE, WING_TYPE
+
+    return (WING_TYPE if kind in ("wing", "transfer") else TF_TYPE) | int(ident) << 32
+
+
+#: #1620: the fields of a task force's save block that say who set its mission and when
+TF_SAVE_FIELDS = ("mission", "is_in_regions", "hours_in_mission", "num_convoys_in_regions",
+                  "navy_engagement_rule", "move_priority", "location", "is_reserve")
+
+
+def unit_save_fields(text: str, kind: str, ident: int) -> str:
+    """#1620: ``key=value`` of TF_SAVE_FIELDS from a task force's block in the save ``text``;
+    '' for a wing (its parsed fields say it all) or a block not found."""
+    import re
+
+    if kind != "task_force" or not text:
+        return ""
+    m = re.search(r"task_force=\{\s*id=\{\s*id=" + str(int(ident)) + r"\s+type=61\s*\}", text)
+    if m is None:
+        return ""
+    depth, end = 0, len(text)
+    for k in range(text.index("{", m.start()), min(len(text), m.start() + 200000)):
+        if text[k] == "{":
+            depth += 1
+        elif text[k] == "}":
+            depth -= 1
+            if depth == 0:
+                end = k
+                break
+    block = text[m.start():end]
+    found = []
+    for key in TF_SAVE_FIELDS:
+        v = re.search(r"[\s{]" + key + r"=([^\s{}]+)", block)
+        if v:
+            found.append(f"{key}={v.group(1)}")
+    return ", ".join(found)
+
+
 class _Route:
     """What both routes share: the gate, the post, and the wait after a failure."""
 
@@ -159,9 +199,14 @@ class _Route:
         return channel
 
     def _post(self, channel, name: str, **values):
+        from . import save_guard
+
         recipe = cmdchannel.recipe_for(name, layouts=self.layouts, allow_static=self.unproven, **values)
         try:
-            ack = channel.post_wait(recipe, self.ack_s)
+            # #1572: the post is this route's kind: a read of another kind that it cannot
+            # change goes on taking the save it would have taken (save_guard.recent)
+            with save_guard.posting(self.kind):
+                ack = channel.post_wait(recipe, self.ack_s)
         except (cmdchannel.NotReady, OSError) as exc:
             raise self._later(f"{name}: {type(exc).__name__}: {exc}") from exc
         if not ack:
@@ -201,6 +246,7 @@ class _Filter:
     FILTER_LEASE_S, FILTER_RENEW_S = 180, 60
 
     _filter_installed = _requests_installed = _direct_installed = False
+    _log_asked = False                          # #1625: the AI command log asked of this DLL
     #: #1490: "the command DLL is not in the game" was said for this wait (once, not per renewal)
     _filter_waiting = False
     _filter_sent: list[int] | None = None
@@ -227,6 +273,7 @@ class _Filter:
         if ack.refused:
             if "no command class" in ack.refused:   # a DLL loaded since: install again
                 self._filter_installed = self._requests_installed = self._direct_installed = False
+                self._log_asked = False
             # a save that is still loading is asked again soon, not as a DLL without the filter
             raise NotNow(ack.refused, later="no game yet" in ack.refused)
         return ack
@@ -244,6 +291,16 @@ class _Filter:
                 return [], f"requests are left to the game's AI: {exc}"
             self._requests_installed = True
         return handles, ""
+
+    def _filter_log(self, channel) -> str:
+        """#1625: have the DLL log the naval AI commands the filter sees (llmb_cmd.log only). A DLL
+        from before it refuses the op: said once, and the filter works as before. '' when on."""
+        try:
+            for recipe in cmdchannel.ai_filter_log(layouts=self.layouts, allow_static=True):
+                self._filter_post(channel, recipe)
+        except (NotNow, cmdchannel.NotReady, OSError, ValueError) as exc:
+            return f"the DLL does not log the AI's naval commands: {exc}"
+        return ""
 
     def _filter_direct(self, channel) -> str:
         """#1490: the checks the engine calls by address (the daily theatre update's wing orders),
@@ -299,14 +356,18 @@ class _Filter:
                 return "" if waiting else ("AI filter not sent: the command DLL is not in the game "
                                            "(asked again until it is; said once)")
             self._filter_waiting = False
+            logged = ""
             if units and not self._filter_installed:
                 for recipe in cmdchannel.ai_filter_install(layouts=self.layouts, allow_static=True):
                     self._filter_post(channel, recipe)
                 self._filter_installed = True
+                if not self._log_asked and "navy" in getattr(self, "filtered", ()):
+                    self._log_asked = True          # #1625: once a DLL, after its install
+                    logged = self._filter_log(channel)
             direct = (self._filter_direct(channel) if units and not self._direct_installed else "")
             asked, why = (self._filter_requests(channel, requests) if requests is not None
                           else ([], ""))
-            why = "; ".join(x for x in (direct, why) if x)
+            why = "; ".join(x for x in (logged, direct, why) if x)
             handles = units + asked
             if not handles and not self._filter_sent:
                 return why                          # only requests were wanted, and refused
@@ -325,6 +386,13 @@ class _Filter:
         changed = handles != self._filter_sent
         self._filter_sent = handles
         self.last_filter = cmdchannel.ai_filter_ack(ack.line) if ack is not None else None
+        # #1620: since when each unit is on the list the DLL holds, for the held-change line
+        listed = self.__dict__.setdefault("_listed_at", {})
+        for h in handles:
+            listed.setdefault(h, now)
+        for h in [h for h in listed if h not in set(handles)]:
+            del listed[h]
+        self._filter_acked_at = now
         if asked:
             requests.held(now + self.FILTER_LEASE_S)
         if not changed:
@@ -360,6 +428,27 @@ class _Filter:
             "the game's AI answers requests again")
 
 
+def save_for(route, channel, *, fresh: bool = False, after=None) -> str:
+    """``route._save(channel)`` with what this one read needs of its save (#1572, see
+    ``EventRoute._save``): ``fresh``, a save asked for now; ``after``, one asked for after that
+    moment (save_guard.now). Said beside the call, not as its argument, so ``_save`` stays the
+    one-argument seam it has always been; each thread's wish is its own."""
+    wishes = route.__dict__.setdefault("_wishes", {})
+    ident = threading.get_ident()
+    wishes[ident] = (fresh, after)
+    try:
+        return route._save(channel)
+    finally:
+        wishes.pop(ident, None)
+
+
+def shared_save(route) -> bool:
+    """Whether the route's last ``_save`` was given a save another request had asked for."""
+    from . import save_guard
+
+    return isinstance(getattr(getattr(route, "_saved", None), "ack", None), save_guard.Shared)
+
+
 class EventRoute(_Route):
     """``route(order) -> Delivered`` for the decision desk's events kind (decisions.routes_for).
     ``autosave`` is the file the game's autosave command writes. ``standing`` holds the answers
@@ -387,6 +476,14 @@ class EventRoute(_Route):
         """The text of a save written now (prodcmd's rule: asked for, waited for until it stops
         growing, whole).
 
+        #1572, with nobody playing: a route of production, requests, diplomacy or
+        intelligence takes the newest save when that one is new enough for it
+        (save_guard.recent: asked for after this country's last post that could change what
+        the route reads, and a few game days old at the most). What one read needs beyond
+        that is said through :func:`save_for`: a save of now whatever is there, as every read
+        was before (the read-back of a post, the second try of an order the shared save did
+        not allow), or one asked for after a moment (a request heard of since).
+
         The read is a heavy job and takes a turn (heavy.py, #1553), after the wait for the game
         to write the save: nothing is computed here meanwhile. It is a read for an order, so it
         goes to the front of the line and waits two seconds at the most (``parsing`` is the
@@ -404,10 +501,18 @@ class EventRoute(_Route):
         if not ask.get("why"):
             ask["why"] = (f"{getattr(self, 'tag', '?')}'s read of a save for "
                           f"{getattr(self, 'kind', 'an order')}")
+        if "need" not in ask:
+            kind = getattr(self, "kind", "")
+            fresh, after = (getattr(self, "_wishes", None) or {}).get(threading.get_ident(), (False, None))
+            if fresh:
+                ask["need"] = save_guard.now()
+            elif kind in save_guard.SHARING:
+                ask["need"] = save_guard.recent(kind, after)
         # one path for every harness save: a person's own autosave is put back (#1090)
         saved = save_guard.guarded(lambda: self._post(channel, SAVE, flag=1), autosave=self.autosave,
                                    wait_s=self.save_wait_s, clock=self._clock, sleep=self._sleep,
                                    **ask)
+        self._saved = saved
         if slot is not None:
             slot.saved = saved
         ack = saved.ack
@@ -1546,21 +1651,52 @@ class RaidRoute(_Route):
         said[lane] = why
         return why
 
-    def _saved(self) -> tuple[list, str]:
+    def _skipped(self, newest, date: str | None) -> str:
+        """#1566: why the newest file of the folder is not read as this game's newest save, for
+        the log once per file ('' after the first time)."""
+        from . import world
+
+        told = self.__dict__.setdefault("_skips_told", set())
+        key = str(newest)
+        if key in told:
+            return ""
+        told.add(key)
+        day = world.save_day(newest)
+        campaign = world.CAMPAIGN
+        try:
+            mtime = newest.stat().st_mtime
+        except OSError:
+            mtime = None
+        if campaign is not None and (mtime is None or mtime < campaign.started):
+            why = "it was written before this session and is not the save this game was loaded from"
+        elif date and day:
+            why = f"it is of {day} and the game is at {date}"
+        else:
+            why = "it does not fit this game"
+        return f"incoming raids: the save {newest.name} is not read: {why}"
+
+    def _saved(self, date: str | None = None) -> tuple[list, str]:
         """#1502 W1: the raids on us from the newest save on disk, once per save, compared with
-        the last one read here (projects_raids.feed_save), not with the tree's builds."""
-        from . import fresh_save, heavy, projects_raids
+        the last one read here (projects_raids.feed_save), not with the tree's builds. #1566:
+        the newest save of this session and this game (world.newest_save: the game's date, the
+        session, the save it was loaded from), never a leftover of another game."""
+        from . import fresh_save, heavy, projects_raids, world
         from .adapters import savegame as sg
 
-        path = fresh_save.newest_save(self.autosave.parent)
+        folder = self.autosave.parent
+        path = world.newest_save(folder, date)
+        newest = fresh_save.newest_save(folder)
+        skip = ""
+        if newest is not None and newest != path and not newest.stem.endswith("_temp"):
+            skip = self._skipped(newest, date)
         if path is None or path.stem.endswith("_temp"):
-            return [], ""
+            return [], skip
         try:
             mark = (str(path), path.stat().st_mtime_ns)
         except OSError:
-            return [], ""
+            return [], skip
         if mark == getattr(self, "_fed_mark", None):
-            return [], ""
+            return [], skip
         from .prodcmd import whole
 
         # #1553: a heavy job like the others, and the text every reader of this save shares
@@ -1576,25 +1712,26 @@ class RaidRoute(_Route):
                     f"incoming raids: the save {path.name} is not a whole text save", "save")
             self._fed_mark = mark
             out = projects_raids.feed_save(text, self.tag, self.index)
-            return out, (f"incoming raids from the save {path.name} "
-                         f"({projects_raids.save_date(text)}): {len(out)} new")
+            read = (f"incoming raids from the save {path.name} "
+                    f"({projects_raids.save_date(text)}): {len(out)} new")
+            return out, "; ".join(n for n in (skip, read) if n)
 
     def read_saves(self, date: str | None = None) -> tuple[list, str]:
-        """#1502: the save half of :meth:`warn`: the newest save on disk, once (``date`` unused:
-        the save has its own). Never raises."""
+        """#1502: the save half of :meth:`warn`: the newest save of this game on disk, once
+        (``date``, the game's date, picks it: #1566). Never raises."""
         try:
-            return self._saved()
+            return self._saved(date)
         except Exception as exc:  # noqa: BLE001 - a bad save must never stop the reads
             return [], self._why_not(f"incoming raids: the save read failed: "
                                      f"{type(exc).__name__}: {exc}", "save")
 
     def warn(self, date: str | None) -> tuple[list, str]:
         """#1502: both reads, the save's then the game's (:meth:`read_saves`, :meth:`sweep`)."""
-        got, note = self.read_saves()
+        got, note = self.read_saves(date)
         more, more_note = self.sweep(date)
         return got + more, "; ".join(n for n in (note, more_note) if n)
 
-    def sweep(self, date: str | None) -> tuple[list, str]:
+    def sweep(self, date: str | None, now: Callable | None = None) -> tuple[list, str]:
         """#1502: the game's "Incoming Raids Detected" alert, and the hit that follows, read from
         the game itself once a game day (cmdchannel.raid_sweep: the raids aimed at this country
         that its intelligence has detected, and no other; the window comes from the game, so no
@@ -1609,8 +1746,12 @@ class RaidRoute(_Route):
         if not day:
             why = self._why_not("incoming raids not read from the game: no game date yet")
             return out, "; ".join(notes + ([why] if why else []))
-        if day == getattr(self, "_warned_day", None):
+        again = day == getattr(self, "_warned_day", None)
+        if again and not getattr(self, "_launched_on_us", None):
             return out, "; ".join(notes)
+        # #1569: while a raid on us is under way the game is read at every beat, not once a day:
+        # a person sees the raid's end the moment it comes, and the daily read told SOV of 491
+        # and 498 a day late in U1459T (each ended after that day's read)
         try:
             recipe = cmdchannel.raid_sweep(0, self.WARN_WINDOW, self._index(self.tag),
                                            layouts=self.layouts, allow_static=self.unproven)
@@ -1622,6 +1763,7 @@ class RaidRoute(_Route):
             why = self._why_not("incoming raids not read from the game: the command DLL is not in "
                                 "the game")
             return out, "; ".join(notes + ([why] if why else []))
+        posting = time.monotonic()
         try:
             ack = channel.post_wait(recipe, self.ack_s)
         except (cmdchannel.NotReady, OSError) as exc:
@@ -1631,12 +1773,22 @@ class RaidRoute(_Route):
             why = self._why_not("incoming raids not read from the game: "
                                 + (getattr(ack, "refused", None) or "no answer"))
             return out, "; ".join(notes + ([why] if why else []))
+        self.post_s = time.monotonic() - posting     # #1610: the post and its answer
         found = cmdchannel.raid_sweep_ack(ack.line)
         if found is None:
             why = self._why_not("incoming raids not read from the game: an answer the harness "
                                 "cannot read")
             return out, "; ".join(notes + ([why] if why else []))
         self.__dict__.setdefault("_warn_whys", {}).pop("game", None)
+        turned = self._day_after_answer(day, now)
+        if turned:
+            # #1616: the game answers with what it holds when it answers, and the day can turn
+            # while the post waits (seconds under load): the answer is the later day's, so it is
+            # dated by the game's date after it, never before (a raid that ended on the new day
+            # was told as ended the day before)
+            notes.append(f"incoming raids: the game day turned from {day} to {turned} while the "
+                         "read waited for its answer: dated " + turned)
+            day, again = turned, False
         self._warned_day = day               # a failed read is tried again on the next beat
         tags = {v: k for k, v in (self.indexes() or {}).items()}
         saved = len(out)
@@ -1651,12 +1803,28 @@ class RaidRoute(_Route):
             out.append(projects_raids.incoming_alert(
                 self.tag, str(r["raid"]), tags.get(r["by"], "an enemy"), r["type"], where,
                 r["phase"], day))
+        if again and len(out) == saved:
+            return out, "; ".join(notes)        # a read again within the day: logged when news
         cost = getattr(ack, "line", "").split("|us=")[-1].split("|")[0]
         answer = ",".join(f"{r['raid']}:{r['phase']}" for r in found) or "none"
         notes.append(f"incoming raids read for {day}: {len(found)} detected on us, "
                      f"{len(out) - saved} new, answer {answer} "
                      f"({cost} us)")
         return out, "; ".join(notes)
+
+    @staticmethod
+    def _day_after_answer(day: str, now: Callable | None) -> str | None:
+        """#1616: the game's date once the answer is in, when it is later than ``day`` (the date
+        read before the post); None when it is the same day, unknown or unreadable."""
+        from .game_calendar import days_between
+
+        if now is None:
+            return None
+        try:
+            later = (now() or "")[:10]
+            return later if later and days_between(day, later) > 0 else None
+        except Exception:  # noqa: BLE001 - a bad date read keeps the date read before the post
+            return None
 
     def _hits(self, found: list[dict], tags: dict, day: str) -> list:
         """#1502 W1b: a launched raid on us has ended, told on the day: one the last read showed
@@ -1747,14 +1915,58 @@ class RaidRoute(_Route):
 AIRNAVY_ORDERS = ("wing_order", "fleet_order")
 
 
+def _taken_part(plan, parts: list[dict], ack) -> tuple:
+    """#1585: the plan narrowed to the units of the posts the game took, and the words for the
+    rest (the refused part's units, with the game's answer)."""
+
+    key = next((k for k in ("wing_id", "tf_id") if isinstance(plan.values.get(k), list)), None)
+    if key is None:
+        return plan, ""
+    taken = [i for part in parts for i in part.get(key) or ()]
+    rest = [i for i in plan.values[key] if i not in taken]
+    values = dict(plan.values)
+    for k in ("wing_type", "wing_id", "tf_type", "tf_id"):
+        if isinstance(values.get(k), list):
+            values[k] = [v for i, v in zip(plan.values[key], plan.values[k], strict=False)
+                         if i in taken]
+    ids = tuple(i for i in plan.ids if i in taken) if plan.ids else ()
+    kind = "wing" if key == "wing_id" else "task force"
+    why = getattr(ack, "refused", "") or ("the game's own check refused it" + cmdchannel.said(ack))
+    what = re.sub(r"\[[0-9, ]+\]", str(list(ids or taken)), plan.what, count=1)
+    return (replace(plan, values=values, ids=ids, what=what),
+            f"not posted for {kind}(s) {rest}: {why}; the part above went in, and stands")
+
+
+#: #1585: per thread, the values of each post the game took since an LLM's order began: when it
+#: went in parts and a later part was refused, the parts before it stand and are said.
+_PARTS = threading.local()
+
+
+def _halves(values: dict) -> list[dict] | None:
+    """A unit order's values split in two (its unit lists halved, every other field kept), or
+    None when it names fewer than two units (U1573A)."""
+    lists = [k for k in ("wing_type", "wing_id", "tf_type", "tf_id")
+             if isinstance(values.get(k), list)]
+    n = len(values[lists[0]]) if lists else 0
+    if n < 2 or any(len(values[k]) != n for k in lists):
+        return None
+    half = n // 2
+    return [{**values, **{k: values[k][:half] for k in lists}},
+            {**values, **{k: values[k][half:] for k in lists}}]
+
+
 class AirNavyRoute(_Filter, _Route):
     """``route(order, rule) -> Delivered`` for ``wing_order`` and ``fleet_order`` (#1084), the
     air and navy screens' own commands (#1058). The order is placed by the newest save when
     that one is new enough, and by one asked for at once otherwise, as a deploy and a split
     always are (#1557). It is refused there when the screen would not offer it
     (airnavy_cmd.plan_wing, plan_fleet), and the engine's own check, with its class tests on,
-    decides the rest. An order refused as an older save placed it is placed once more, by a
-    save asked for at once. After a post the route sends the
+    decides the rest. An order refused by what an older save shows is placed once more, by a
+    save asked for at once; one the game's own check refused is, when its command carries a
+    value read from the save (#1582). A rebase the route posted is put over a save asked for
+    before it, but for the two orders that read whether a transfer is under way, and a save
+    places an order that posts nothing read from it for five game days (#1588). After a post
+    the route sends the
     agreeing steering order through the mod and claims the unit in its standing book; the
     standing pass reads the order back from the next save (:meth:`keep`). ``domains``: the
     domains at command (``air``, ``navy``); ``unproven``: those whose static layouts may be
@@ -1766,10 +1978,7 @@ class AirNavyRoute(_Filter, _Route):
     #: are the game's AI's again: none is held, and the standing pass gives nothing again.
     away = ""
     _back = False
-    #: #1557: the moment of this route's last order that a save from before it does not place
-    #: the next order by (airnavy_cmd.carried; None: none yet); and the save the last review
-    #: looked at: who asked for it with which count, and when
-    _stale = None
+    #: #1557: the save the last review looked at: who asked for it with which count, and when
     _reviewed = None
     _looked = float("-inf")
 
@@ -1791,11 +2000,19 @@ class AirNavyRoute(_Filter, _Route):
         self._fleet_of: dict[int, int] = {}
         #: #1459: what the standing pass has to tell the LLM (the responder takes it)
         self.news: list[str] = []
+        #: U1459T: the undos with no explanation already logged, and the ends last logged
+        self._unexplained_told = 0
+        self._ends_said: dict | None = None
         #: #1455: per thread (an order and the standing pass run side by side), what the read
         #: under way asks the save guard for, and what it was given
         self._ask = threading.local()
         #: #1557: the orders posted that no save has been read back for yet (under book.lock)
         self._readbacks: list[dict] = []
+        #: #1582: for each unit this route posted an order on that no claim carries, the moment
+        #: after the last such post (airnavy_cmd.touches; under book.lock). A save asked for
+        #: before it does not place an order that names the unit. (#1588: a unit is a wing, a
+        #: task force, a fleet, or a wing's transfer, which a rebase changes.)
+        self._marks: dict[tuple[str, int], object] = {}
 
     _stamp = EventRoute._stamp
     _save = EventRoute._save
@@ -1841,13 +2058,91 @@ class AirNavyRoute(_Filter, _Route):
             self._backs()[:] = [b for b in self._backs()
                                 if not (b["plan"].kind == kind and set(b["plan"].ids) <= ids)]
 
-    def _changed(self) -> None:
-        """What this route has just posted changes what a later order reads, and no claim
-        carries it (#1557): from now on an order is placed by a save asked for after this."""
+    def _marked(self) -> dict:
+        return self.__dict__.setdefault("_marks", {})
+
+    def _touched(self, units) -> None:
+        """What this route has just posted changed ``units`` (``(kind, id)``,
+        airnavy_cmd.touches), and no claim carries it (#1557): from now on an order that names
+        one of them is placed by a save asked for after this. #1582: only such an order. Every
+        other one is placed by the save in hand."""
         from . import save_guard
 
+        units = tuple(units)
+        if not units:
+            return
         with self.book.lock:                    # an order's thread and the pass's: in order
-            self._stale = save_guard.now()
+            mark = save_guard.now()
+            for unit in units:
+                self._marked()[unit] = mark
+
+    def _last_mark(self, units):
+        """The latest of the moments :meth:`_touched` set for ``units``; None without one."""
+        with self.book.lock:
+            marks = [m for unit in units if (m := self._marked().get(unit)) is not None]
+        return max(marks, key=lambda m: m.tick, default=None)
+
+    def _names(self, domain: str, args: dict) -> set[tuple[str, int]]:
+        """The units an order names: its wings or task forces, for an area or a home base
+        order the fleet each task force is in by the last save this route read (those orders
+        are the whole fleet's), and for a region or a cancelled rebase the wings' transfers
+        (#1588: the two orders that read whether one is under way, airnavy_cmd.READS_TRANSFER).
+        Never refuses: what is no id names nothing."""
+        from . import airnavy_cmd as anc
+
+        ids = anc.named(args, domain)
+        action = str(args.get("action") or "").lower()
+        units = {("wing" if domain == "air" else "task_force", i) for i in ids}
+        if domain == "air" and action in anc.READS_TRANSFER:
+            units |= {("transfer", i) for i in ids}
+        if domain == "navy" and action in anc.FLEET_WIDE:
+            fleets = getattr(self, "_fleet_of", None) or {}
+            units |= {("fleet", fleets[i]) for i in ids if fleets.get(i)}
+        return units
+
+    def _need(self, units, days: float | None = None):
+        """What the save an order on ``units`` is placed by has to pass (#1582): asked for
+        after this route's last post that changed one of them with no claim to carry it, no
+        longer ago than one gap and FRESH_S (#1557: the oldest a save gets while the saves that
+        can wait keep coming), and no more game days ago than ``days`` (#1588: :meth:`_days`;
+        ``HOI4_SAVE_ORDER_DAYS`` when none is given)."""
+        from . import save_guard
+
+        return save_guard.after(self._last_mark(units), save_guard.every() + save_guard.FRESH_S,
+                                save_guard.order_days() if days is None else days)
+
+    @staticmethod
+    def _days(domain: str, action: str) -> float:
+        """#1588: the age in game days up to which a save places this order. An area or a home
+        base names a fleet read from the save (airnavy_cmd.from_save):
+        ``HOI4_SAVE_ORDER_DAYS``. Every other order posts the ids and the values the LLM gave,
+        and the save only says whether its units are there and what the screen would refuse:
+        ``HOI4_SAVE_PLAIN_DAYS``. (At the 273 game days an hour of the war run U1573B 2.5 game
+        days are 33 s, less than the gap between two steady saves: the steady save alone
+        placed no order there.)"""
+        from . import airnavy_cmd as anc
+        from . import save_guard
+
+        if domain == "navy" and action in anc.FLEET_WIDE:
+            return save_guard.order_days()
+        return save_guard.plain_days()
+
+    @staticmethod
+    def _hour_posted(world) -> int | None:
+        """#1588: the hour a claim's clocks start at (airnavy_cmd.Claim.since, posted_hour):
+        the game's hour now, when the session knows it, and else the hour of the save the order
+        was placed by. That save can be five game days old, and an order no save has shown in
+        force is given up NOT_SEEN_HOURS after this hour. Never before the save's hour, and no
+        more after it than the oldest save that places an order is old and a day: an hour read
+        from a log that is not this game's does not keep a claim from ever ending."""
+        from . import air_navy as an
+        from . import save_guard
+
+        posted, start = save_guard.game_hour(), an.date_hours("1936.1.1")
+        if posted is None or world.hour is None or start is None:
+            return world.hour
+        most = 24.0 * (max(save_guard.plain_days(), save_guard.order_days()) + 1.0)
+        return int(min(max(float(world.hour), posted + start), world.hour + most))
 
     def _after_posts(self, taken, plan) -> bool:
         """Whether the save just read was asked for after the last post of every standing order
@@ -1927,12 +2222,120 @@ class AirNavyRoute(_Filter, _Route):
             # CDeleteAirWingCommand carries the owner's country index (#1235: it was never passed,
             # so every disband failed in recipe_for before reaching the game)
             values["country"] = self.indexes()[self.tag]
-        recipe = cmdchannel.recipe_for(plan.command, layouts=self.layouts, allow_static=True,
-                                       class_tests=True, **values)
         try:
-            return channel.post_wait(recipe, self.ack_s)
+            recipe = cmdchannel.recipe_for(plan.command, layouts=self.layouts, allow_static=True,
+                                           class_tests=True, **values)
+        except ValueError as exc:
+            halves = _halves(plan.values) if "holds at most" in str(exc) else None
+            if halves is None:
+                raise
+            # U1573A: ENG's raf_west2 gave 12 wings one mission, more than one command's recipe
+            # carries; the air screen takes any selection, and two commands for two halves of it
+            # are the same order. Each half is posted; the first that fails answers for the rest, and
+            # what went before it stands (#1585: _PARTS)
+            ack = None
+            for n, part in enumerate(halves):
+                ack = self._send(channel, replace(plan, values=part))
+                if ack is None or isinstance(ack, cmdchannel.Pending) or ack.refused \
+                        or not ack.posted:
+                    if n:
+                        # #1582: the half before this one is in force (#1585: the answer
+                        # claims and names it), and no save in hand shows its units
+                        from . import airnavy_cmd as anc
+
+                        self._touched(anc.touches(plan))
+                    return ack
+            return ack
+        from . import save_guard
+
+        try:
+            # #1572: a wing or fleet order changes nothing a read of production, requests,
+            # diplomacy or intelligence shows (save_guard.recent)
+            with save_guard.posting(self.kind):
+                ack = channel.post_wait(recipe, self.ack_s)
         except (cmdchannel.NotReady, OSError) as exc:
             raise self._later(f"{plan.command}: {type(exc).__name__}: {exc}") from exc
+        posted = getattr(_PARTS, "posted", None)
+        if posted is not None and ack is not None and getattr(ack, "posted", False) \
+                and not getattr(ack, "refused", None):
+            posted.append(dict(plan.values))    # #1585: what reached the game, part by part
+        if ack is not None and getattr(ack, "posted", False) and not getattr(ack, "refused", None):
+            self._note_post(plan, ack)
+        return ack
+
+    def _held_changes(self, had: set, ends_before: dict, told_before: int, world,
+                      text: str) -> list[str]:
+        """#1620: a held-change line for each unit a review ended as not taken or undone by the
+        AI, or found undone by the AI and posted again."""
+        with self.book.lock:
+            gone = had - set(self.book.claims)
+            moved = [k for k in ("not_taken", "undone_by_ai")
+                     if self.book.ends.get(k, 0) != ends_before.get(k, 0)]
+            undone = [(u["kind"], u["id"]) for u in self.book.unexplained[told_before:]]
+        if not moved:
+            return []
+        units = {(k[0], k[1]) for k in gone} | set(undone)
+        end = " or ".join(m.replace("_", " ") for m in moved)
+        out = []
+        for kind, ident in sorted(units):
+            try:
+                out.append(self._held_change(kind, ident, end, world, text))
+            except Exception as exc:  # noqa: BLE001 - a record only: it must never stop the pass
+                out.append(f"held-change evidence: {kind} {ident}: not read: "
+                           f"{type(exc).__name__}: {exc}")
+        return out
+
+    def _note_post(self, plan, ack) -> None:
+        """#1620: for each unit an order reached, the DLL's filter as it stood at the post:
+        whether the unit was on the list, since when, and the last list's counts."""
+        from . import airnavy_cmd as anc
+
+        try:
+            units = anc.touches(plan) or tuple((plan.kind, i) for i in plan.ids)
+        except Exception:  # noqa: BLE001 - a record only: it must never stop an order
+            return
+        now, listed = self._clock(), getattr(self, "_listed_at", {})
+        book = self.__dict__.setdefault("_posted_at", {})
+        for kind, ident in units:
+            h = _unit_handle(kind, ident)
+            book[(kind, ident)] = {"at": now, "listed": listed.get(h),
+                                   "filter": dict(getattr(self, "last_filter", None) or {}),
+                                   "paused": getattr(ack, "paused", None)}
+
+    def _held_change(self, kind: str, ident: int, end: str, world, text: str) -> str:
+        """#1620 (U1599A line 1: SOV's hold on 185, 1896 and 2591 reached the units and was gone
+        by the next save, with nothing in the records to say what undid it): one line with all
+        that can be read about a held unit whose order ended as not taken or was undone by the
+        AI. The unit as the save shows it, the DLL's filter at the post and now, and whether the
+        unit was on the list at every moment since the post."""
+        now, listed = self._clock(), getattr(self, "_listed_at", {})
+        post = getattr(self, "_posted_at", {}).get((kind, ident)) or {}
+        h = _unit_handle(kind, ident)
+        since = listed.get(h)
+        unit = (world.task_forces if kind == "task_force" else world.wings).get(ident) \
+            if kind in ("task_force", "wing") else None
+        parsed = ("not in the save" if unit is None else ", ".join(
+            f"{k}={v}" for k, v in vars(unit).items() if k not in ("name", "fleet_name")))
+        raw = unit_save_fields(text, kind, ident)
+
+        def _f(d):
+            return (", ".join(f"{k}={d[k]}" for k in ("armed", "held", "blocked", "mixed", "split",
+                                                       "direct", "sites") if k in d) or "none")
+
+        at = post.get("at")
+        gap = ("not on the list now" if since is None else
+               "on the list before the post" if at is not None and since <= at else
+               f"listed {since - at:.1f} s after the post" if at is not None else
+               f"on the list for {now - since:.0f} s")
+        renewed = getattr(self, "_filter_acked_at", None)
+        return (f"held-change evidence: {kind.replace('_', ' ')} {ident} ({end}): the save "
+                f"(hour {world.hour}) shows {parsed}; its block: {raw or 'not found'}; "
+                f"posted {'%.0f s ago' % (now - at) if at is not None else 'by no post this run'}"
+                f"{' while paused' if post.get('paused') is True else ''}; filter at the post: "
+                f"{_f(post.get('filter') or {})}; now: {_f(getattr(self, 'last_filter', None) or {})}"
+                f"; {gap}; the last list acked "
+                f"{'%.0f s ago' % (now - renewed) if renewed is not None else 'never'} "
+                f"(lease {self.FILTER_LEASE_S} s)")
 
     #: P1b (#1058): CStratAirEnableMissionCommand applied the region and reset the wing's mission
     #: to 0. Until that is understood it is always followed by SetMission with the mission each
@@ -1989,16 +2392,21 @@ class AirNavyRoute(_Filter, _Route):
         try:
             channel = self._ready()
             # #1557: an order never waits for a save that is due later. The newest one places
-            # it when it was asked for after this route's last order that changes what a later
-            # order reads, and no longer ago than one gap and FRESH_S (the oldest a save gets
-            # while the saves that can wait keep coming); else one is asked for at once. A
+            # it when it is new enough (_need; #1582: asked for after this route's last post
+            # on a unit the order names, not after its last post on any unit, and no more game
+            # days ago than the limit; #1588: the limit is by what the order posts, _days);
+            # else one is asked for at once. A
             # deploy and a split always ask: the wing they make is told from the others by
             # what the save before the order shows (the book's list of the wings there were,
             # and the highest wing number, by which the new wing is held at once, #1519), and
             # a wing made since an older save would be taken for it.
-            makes_a_wing = domain == "air" and str(args.get("action") or "") in ("deploy", "split")
-            need = (save_guard.now() if makes_a_wing else
-                    save_guard.after(self._stale, save_guard.every() + save_guard.FRESH_S))
+            action = str(args.get("action") or "").lower()      # as the planners read it
+            makes_a_wing = domain == "air" and action in ("deploy", "split")
+            units = self._names(domain, args)
+            days = self._days(domain, action)
+            need = save_guard.now() if makes_a_wing else self._need(units, days)
+            fleets_seen = 0
+            partly = ""
             while True:
                 text = self._read(channel, need, why=f"{self.tag}'s read before a {name.replace('_', ' ')}"
                                   + (" (again: as placed by an older save it was refused)" if again else ""))
@@ -2010,23 +2418,38 @@ class AirNavyRoute(_Filter, _Route):
                 with parsing(self.tag):
                     world = anc.world(text, self.tag)
                 self._fleets(world)
+                # #1582: the fleet of a named task force as this save shows it. Where the last
+                # save read had it in another fleet (the game's AI moves task forces between
+                # fleets), an area or a home base this route set for this fleet after the save
+                # was asked for is not in it: once more, by a save asked for after that
+                more = self._names(domain, args) - units
+                if more and age is not None and fleets_seen < 2:
+                    fleets_seen += 1
+                    units |= more
+                    late = self._last_mark(more)
+                    if late is not None and not self._serves(taken, late):
+                        need = self._need(units, days)
+                        continue
                 # what this route posted since that save was asked for is put over it: the
-                # orders of one answer are placed by one save
-                seen = anc.as_ordered(world, self.book)
+                # orders of one answer are placed by one save (#1588: a rebase and a task
+                # force's mission too, where the save was asked for before them)
+                seen = anc.as_ordered(world, self.book,
+                                      lambda mark, taken=taken: self._serves(taken, mark))
                 try:
                     plan = (anc.plan_wing(args, seen, self.index, text, self.tag) if domain == "air"
                             else anc.plan_fleet(args, seen, self.index))
                 except anc.Refused as exc:
-                    if age is None or again:
-                        raise
+                    if age is None or again or isinstance(exc, anc.Fixed):
+                        raise                       # #1568: a newer save cannot change a Fixed
                     # refused by what a save another request asked for shows, which may be out
                     # of date: the order is not dropped for that. Once more, by a save of now
                     again, need = f"{of} did not allow it: {exc}", save_guard.now()
                     continue
                 if plan.release:
+                    self._unfirst(plan)             # #1622: handed back, not held a minute more
                     self.book.claim(plan, world.hour)
                     self._released(plan)
-                    self._changed()                 # its claims are gone: the save alone again
+                    self._touched(anc.touches(plan))    # its claims are gone: the save alone again
                     return Delivered("live", True, text=f"{name}: {plan.what}")
                 if self.book.repeats(plan) and self._after_posts(taken, plan) \
                         and all(anc.in_force(world, plan, i) for i in plan.ids):
@@ -2042,11 +2465,29 @@ class AirNavyRoute(_Filter, _Route):
                     return Delivered("live", True, text=(
                         f"{name} {plan.what}: already in force (it is your standing order and "
                         f"{shows}), so nothing was sent"))
-                ack = self._send(channel, plan)
-                if age is None or again or ack is None or isinstance(ack, cmdchannel.Pending) \
-                        or ack.refused or ack.posted:
+                self._hold_first(plan)          # #1622: on the list before the game runs it
+                _PARTS.posted = []
+                try:
+                    ack = self._send(channel, plan)
+                finally:
+                    parts, _PARTS.posted = _PARTS.posted, None
+                if parts and ack is not None and not isinstance(ack, cmdchannel.Pending) \
+                        and (ack.refused or not ack.posted):
+                    # #1585: U1573B's ENG region order for 9 wings went in two parts; the
+                    # first was taken, the second refused (wing 540 was on its way), and the
+                    # answer said "refused" while 4 wings had the region and had lost their
+                    # mission to it. What was taken stands: claimed, followed and said
+                    plan, partly = _taken_part(plan, parts, ack)
+                    ack = cmdchannel.Ack(getattr(ack, "seq", 0), posted=True,
+                                         line=getattr(ack, "line", ""))
                     break
-                # the game's own check refused it as that older save placed it: once more too
+                if age is None or again or ack is None or isinstance(ack, cmdchannel.Pending) \
+                        or ack.refused or ack.posted or not anc.from_save(plan):
+                    # (#1582: a command that carries nothing read from the save is the same
+                    # by any save, so the game's refusal of it stands: airnavy_cmd.from_save)
+                    break
+                # the game's own check refused it as that older save placed it, and it names a
+                # fleet read from that save: once more too
                 again = f"placed by {of}, the game's own check refused it{cmdchannel.said(ack)}"
                 need = save_guard.now()
         except anc.Refused as exc:
@@ -2066,13 +2507,20 @@ class AirNavyRoute(_Filter, _Route):
             self._log(f"airnavy {self.tag}: {name} failed: {type(exc).__name__}: {exc}")
             return Delivered("live", False, text=f"{name} not posted: {type(exc).__name__}: {exc}")
         if ack is None or isinstance(ack, cmdchannel.Pending):
+            # #1582: it may be in force all the same, and nothing is claimed for it: the next
+            # order on its units is placed by a save asked for after this (#1588: whatever
+            # the command, since no claim and no move carries what it changed)
+            self._touched(anc.touches(plan, answered=False))
             return Delivered("live", False, pending=True,
                              text=f"{name} {plan.what}: sent by command, not answered yet")
         if ack.refused:
             return Delivered("live", False, text=f"{name} {plan.what} not posted: {ack.refused}")
         if not ack.posted:
             twice = (f"; a save asked for just now did not change that (before that, {again})"
-                     if again else "")
+                     if again else
+                     f"; it was placed by {of}, and a save of now would post the same order (it "
+                     "names the units and the values you gave, nothing read from a save)"
+                     if age is not None else "")
             return Delivered("live", False, guard=True,
                              text=f"{name} {plan.what} refused by the game's own check"
                                   f"{cmdchannel.said(ack)}{self._why_refused(plan, world)}{twice}")
@@ -2087,19 +2535,29 @@ class AirNavyRoute(_Filter, _Route):
                 steered += f"; the agreeing steering failed ({type(exc).__name__})"
         # #1503: a deploy is followed to its new wing only where that wing can be held
         followed = "air" in self.filtered or not (plan.check and plan.check[0] == "deploy")
+        cleared = ""
         if followed:
-            # the claim and its moment: a save asked for before now does not show the order
-            self.book.claim(plan, world.hour, world, mark=save_guard.now())
+            # the claim and its moment: a save asked for before now does not show the order.
+            # #1588: its clocks start at the game's hour of the post, and it is claimed by the
+            # save as ordered, so a mission given after a rebase waits for the wing's arrival
+            cleared = self.book.claim(plan, self._hour_posted(world), seen,
+                                      mark=save_guard.now()) or ""
+            self._unfirst(plan)                 # #1622: its claim holds them now
             self._hold_next(plan, world)
-        if not anc.carried(plan) or "could not be set again" in steered:
-            # #1557: the next order reads what this one changed, and no claim carries it
-            self._changed()
+        # #1557, #1582: the next order on these units reads what this one changed, and no claim
+        # carries it (nor a mission the region order reset and that could not be set again)
+        self._touched(anc.touches(plan) + (tuple(("wing", i) for i in plan.ids)
+                                           if "could not be set again" in steered else ()))
         after = (self._after(channel, plan, name) if followed
                  else "the next save is not read for this one")
         if plan.warn and "out of reach" not in after:
             after += f"; {plan.warn}"
+        if cleared:
+            after += f"; {cleared}"                 # U1459T: a human sees the move clear them
         placed = (f", placed by a save asked for just now (before that, {again})" if again
                   else f", placed by {of}" if age is not None else "")
+        if partly:
+            after += f"; {partly}"
         self._log(f"airnavy {self.tag}: {name} {plan.what} posted{placed}{steered}; {after}")
         return Delivered("live", True, text=f"{name} {plan.what}: posted as the {domain} screen's "
                                             f"own command{placed}{steered}; {after}")
@@ -2109,7 +2567,15 @@ class AirNavyRoute(_Filter, _Route):
         """What the game's refusal of a move can mean. Its check (the task force's own move
         test, a route search from where it is) gives one message for every cause, so the LLM is
         told the causes, not one guessed: #1460 P11 was a foreign port, P10R3 a province some
-        8,000 km from the fleet's home base, which is not proven to be the cause."""
+        8,000 km from the fleet's home base, which is not proven to be the cause. #1588: and of
+        a region. A region order is placed by a save that can be five game days old and is not
+        placed a second time (#1582), so a transfer begun since is said as a cause here; in
+        the war run U1573B the game also refused regions days after a wing's move, for a cause
+        the records do not show."""
+        if plan.command == "CStratAirEnableMissionCommand":
+            return ("; the game gives no reason. It refuses a region for a wing that is on its "
+                    "way to another base (the air view shows a transfer under way), and that "
+                    "is not its only cause")
         if plan.command != "CNavalMissionMoveCommand" or not plan.ids:
             return ""
         t = world.task_forces.get(plan.ids[0])
@@ -2247,6 +2713,8 @@ class AirNavyRoute(_Filter, _Route):
             return []
         with self.book.lock:
             keys = sorted({(k[0], k[1]) for k in self.book.claims})
+        now = self._clock()
+        keys = sorted(set(keys) | {u for u, until in self._first.items() if now < until})
         out: list[tuple[str, int]] = []
         if self.deploys_held():
             # #1473: the game's AI deploys no wing from this country's stock; wing_order deploy does
@@ -2313,6 +2781,36 @@ class AirNavyRoute(_Filter, _Route):
         ids = self._expected_ids()
         return (f"nor the wing just deployed or split off, by its likely number ({ids[0]} to "
                 f"{ids[-1]}) until a save shows it" if ids else "")
+
+    #: #1622: the units of an order about to be posted, held until then + FIRST_S; by then
+    #: its claim holds them, or the order was refused and they go back to the game's AI
+    FIRST_S = 60.0
+    _first: dict = {}
+
+    def _hold_first(self, plan) -> None:
+        """#1622 (U1599A line 1): the units of a wing or fleet order go on the AI filter's list
+        before the order is posted, not at the responder's next beat. In U1599A SOV's hold on
+        185, 1896 and 2591 was posted while paused and the first list naming them went out 3 s
+        after the game ran again: the game's AI could order them in between."""
+        domain = {"wing": "air", "task_force": "navy"}.get(plan.kind)
+        if domain not in self.filtered or not plan.ids:
+            return
+        until = self._clock() + self.FIRST_S
+        first = {u: t for u, t in self._first.items() if t > self._clock()}
+        first.update({(plan.kind, int(i)): until for i in plan.ids})
+        self._first = first
+        try:
+            said = self.keep_filter()
+        except Exception as exc:  # noqa: BLE001 - the order goes on; the next pass sends the list
+            said = f"AI filter not sent: {type(exc).__name__}: {exc}"
+        if said:
+            self._log(f"airnavy {self.tag}: {said}")
+
+    def _unfirst(self, plan) -> None:
+        """#1622: ``plan``'s units are held by its claim now, or handed back: off the early list."""
+        if self._first:
+            self._first = {u: t for u, t in self._first.items()
+                           if u not in {(plan.kind, int(i)) for i in plan.ids}}
 
     def _hold_next(self, plan, world) -> None:
         """#1519: a deploy or a split was just posted: hold the wing it makes by its likely id,
@@ -2395,6 +2893,9 @@ class AirNavyRoute(_Filter, _Route):
             back, self._back = self._back, False
             with self.book.lock:
                 noted = len(self.book.notes)
+                had = set(self.book.claims)
+                ends_before = dict(self.book.ends)
+                told_before = len(self.book.unexplained)
             # a claim posted after this save was asked for is not judged by it
             due = self.book.review(world, forgive=back, served=lambda c: (
                 c.after is None or self._serves(taken, c.after)))
@@ -2404,8 +2905,8 @@ class AirNavyRoute(_Filter, _Route):
                 plan = anc.Plan(claim.command, claim.values, claim.what)
                 ack = self._send(channel, plan)
                 claim.after = save_guard.now()  # whatever came of it: no save from before says
-                if not anc.carried(plan):
-                    self._changed()             # a fleet's area given again: the next order's read
+                # a fleet's area given again: the next order's read of that fleet
+                self._touched(anc.touches(replace(plan, kind=claim.kind, ids=(claim.id,))))
                 ok = bool(ack) and not getattr(ack, "refused", None) and getattr(ack, "posted", False)
                 follow = self._follow(channel, claim.command, claim.values, world) if ok else ""
                 by = claim.by or "the game"
@@ -2416,16 +2917,45 @@ class AirNavyRoute(_Filter, _Route):
                 else:
                     why = getattr(ack, "refused", None) or ("the game's own check refused it"
                                                             + cmdchannel.said(ack))
-                line = (f"{by[0].upper()}{by[1:]} changed it back: {claim.what}. " + (
-                    f"It was posted again{count} and stands, so giving it again yourself "
-                    "changes nothing" if ok else
+                shown = f" (the save shows {claim.now})" if claim.now else ""
+                if claim.again_why:             # #1568: not an undo (a wing that has arrived)
+                    line = (f"{claim.again_why}: {claim.what} " + (
+                        "was posted again, as the move cleared it" if ok else
+                        f"could not be posted again: {why}. Give the order again if you still "
+                        "want it") + follow)
+                    out.append(line)
+                    self.news.append(line)
+                    continue
+                line = (f"{by[0].upper()}{by[1:]} changed it back: {claim.what}{shown}. " + (
+                    f"It was posted again{count}; the next save shows whether it holds, and "
+                    "giving it again yourself changes nothing" if ok else
                     f"It could not be posted again{count}: {why}. Give the order again if you "
                     "still want it") + follow)
                 out.append(line)
                 self.news.append(line)
             with self.book.lock:
                 told = [n[0].upper() + n[1:] for n in self.book.notes[noted:]
-                        if n.startswith(("your order does not hold", "your deploy"))]
+                        if n.startswith(("your order does not hold", "your deploy", "base lost",
+                                         "not taken", "undone by the AI"))]
+                ends = dict(self.book.ends)
+                fresh = self.book.unexplained[self._unexplained_told:]
+                self._unexplained_told = len(self.book.unexplained)
+            # U1459T: each end counted apart, and every undo the AI made with no explanation
+            # kept whole (wing, what was ordered, what the save shows), so none is hidden
+            for line in self._held_changes(had, ends_before, told_before, world, text):
+                self._log(f"airnavy {self.tag}: {line}")
+            for u in fresh:
+                self._log(f"airnavy {self.tag}: undone by the AI with no explanation: "
+                          f"{u['kind'].replace('_', ' ')} {u['id']} {u['field']}: ordered "
+                          f"{u['ordered']}; the save (hour {u['hour']}) shows {u['save']}; "
+                          f"last seen in force at hour {u.get('seen_hour')} (the journal's posts "
+                          "and the DLL's filter drops between the two hours say what reached it)")
+            if ends != self._ends_said:
+                self._ends_said = ends
+                self._log(f"airnavy {self.tag}: standing order ends: base lost "
+                          f"{ends['base_lost']}, superseded {ends['superseded']}, not taken "
+                          f"{ends['not_taken']}, undone by the AI with no explanation "
+                          f"{ends['undone_by_ai']}")
             # an order dropped in this pass, or a deploy followed to its wing (#1503): the view's
             # news has it, the LLM is told as well
             self.news += told

@@ -20,8 +20,19 @@ so at once for a read made for an order, and for any other job once it has had t
 ``SLICE_S``: a job of many short parts is then not the one that gives way every time, and
 beside jobs that ask again and again it keeps a share of the time that does not shrink with
 the number of its parts. Waiting for something that does not compute here, such as the save
-worker's answer, is ``with heavy.away():``, and the turn is handed on for as long as that
-takes.
+worker's answer or a lock another job holds, is ``with heavy.away():``, and the turn is
+handed on for as long as that takes. A job must never wait for a lock with the turn in its
+hand (``heavy.locked``): the lock's holder may be waiting for the turn. #1572: the save
+watch's pass and the catch-up read did, each for what the other had, until the 20 s bound let
+one go ahead; every other job stood those 20 s behind a turn nobody computed under, and a
+tree build took 70 s, 41 of them in line.
+
+A look the model makes is answered first (#1572): ``with heavy.urgent():`` around it. While
+one is open no job is given the turn, and a job that pauses waits, whether it has the turn or
+went ahead without it; each look holds the jobs for ``URGENT_S`` at the most. The looks made
+for a turn are answered the same way (#1624, ``heavy.urgent(heavy.FOR_A_TURN)``), and the log's
+turns line says how long the jobs stood still for looks since the process began, and how much
+of that for a turn's looks (#1630).
 
 A turn is a courtesy between threads that would all compute anyway, so every wait ends
 (save_turn.py has the same rule between processes):
@@ -63,6 +74,10 @@ SLICE_S = 1.0
 POLL_S = 0.25
 #: A wait shorter than this is not counted as one.
 COUNTED_S = 0.05
+#: The longest one look keeps the heavy jobs waiting (``urgent``).
+URGENT_S = 3.0
+#: Whose look it is, for ``urgent``: one made for a turn (prelook.py). The model's own is ''.
+FOR_A_TURN = "turn"
 
 
 def enabled() -> bool:
@@ -103,7 +118,19 @@ class Turns:
         self._took = 0.0                    # when the holder took the turn (its slice's start)
         self._depth = 0                     # a holder that asks again inside its turn has it
         self._line: list[_Ask] = []
+        self._looks: dict[int, float] = {}  # the looks being answered: thread -> since when
+        self._looks_of: dict[int, str] = {}  # and whose each is: '' the model's, or FOR_A_TURN
+        #: #1630: how long jobs stood still for looks since the process began: how often, the
+        #: seconds (of every job that stood, so two that stood at once count twice), and the
+        #: seconds by whose look it was. ``stats`` does not start these again, so the last
+        #: turns line of a log has the whole run.
+        self.stood = {"times": 0, "s": 0.0, "of": {}}
         self._notes: deque[str] = deque(maxlen=40)
+        #: #1603: the CPU seconds each job used, by its name, since the last ``cpu``; and the
+        #: thread time up to which a job at work is counted: thread -> [name, seconds].
+        self._cpu: dict[str, float] = {}
+        self._cpu_at: dict[int, list] = {}
+        self._cpu_from = (clock(), time.process_time())
         #: Since the last ``stats``: turns taken, those that waited and their seconds, the
         #: longest wait, turns handed on at a pause, jobs that went ahead without the turn,
         #: holders passed over (thread ended) and not waited for (over HOLD_S).
@@ -125,6 +152,42 @@ class Turns:
         while self._line and not self._line[0].thread.is_alive():
             self._line.pop(0)
 
+    def _looking(self, now: float) -> bool:
+        """Whether another thread's look is being answered and has not held the jobs for
+        ``URGENT_S`` yet."""
+        me = threading.get_ident()
+        return any(ident != me and now - since < URGENT_S for ident, since in self._looks.items())
+
+    def _whose(self, now: float) -> str | None:
+        """Whose look the jobs stand still for at ``now``: of the other threads' looks that
+        have not held the jobs for ``URGENT_S`` yet, the one that began first. None when there
+        is none, which is when ``_looking`` is false."""
+        me = threading.get_ident()
+        young = [(since, ident) for ident, since in self._looks.items()
+                 if ident != me and now - since < URGENT_S]
+        return self._looks_of.get(min(young)[1], "") if young else None
+
+    def _stood(self, whose: str, seconds: float, again: bool) -> None:
+        """Count ``seconds`` a job stood still for a look of ``whose`` (#1630). ``again``: more
+        of a stand that is counted as one already."""
+        self.stood["times"] += not again
+        self.stood["s"] += seconds
+        self.stood["of"][whose] = self.stood["of"].get(whose, 0.0) + seconds
+
+    def _for_looks(self) -> float:
+        """Stand still while a look is answered; the seconds that took (``URGENT_S`` at most)."""
+        began = now = self._clock()
+        again = False
+        while now - began < URGENT_S:
+            whose = self._whose(now)
+            if whose is None:
+                break
+            self._cv.wait(min(POLL_S, max(0.001, URGENT_S - (now - began))))
+            then, now = now, self._clock()
+            self._stood(whose, now - then, again)
+            again = True
+        return now - began
+
     def _join(self, what: str, first: bool) -> _Ask:
         ask = _Ask(threading.current_thread(), what, first, self._clock())
         if first:
@@ -138,11 +201,12 @@ class Turns:
     def _wait(self, ask: _Ask, bound: float) -> tuple[bool, float, str]:
         """``ask`` stands in line until the turn is its own or a wait's end has come:
         ``(has the turn, seconds waited, why not)``."""
-        clock, got = self._clock, False
+        clock, got, again = self._clock, False, False
         try:
             while True:
                 self._clear_dead()
-                if self._holder is None and self._line and self._line[0] is ask:
+                if (self._holder is None and self._line and self._line[0] is ask
+                        and not self._looking(clock())):
                     self._line.pop(0)
                     self._holder, self._what, self._since, self._depth = ask.thread, ask.what, clock(), 1
                     self._took = self._since
@@ -163,9 +227,15 @@ class Turns:
                 if waited >= bound:
                     self.count["ahead"] += 1
                     held = (f"{self._what} (its turn for {now - self._since:.1f} s)"
-                            if self._holder is not None else "the jobs in front of it")
+                            if self._holder is not None else "a look being answered"
+                            if self._looking(now) else "the jobs in front of it")
                     return False, waited, f"went ahead after {waited:.1f} s beside {held}"
+                # #1630: the turn is free and this job is next: what keeps it waiting is a look
+                whose = self._whose(now) if self._holder is None and self._line[0] is ask else None
                 self._cv.wait(min(POLL_S, max(0.001, bound - waited)))
+                if whose is not None:
+                    self._stood(whose, clock() - now, again)
+                    again = True
         finally:
             if not got:
                 with contextlib.suppress(ValueError):
@@ -203,10 +273,27 @@ class Turns:
     @contextlib.contextmanager
     def turn(self, what: str, *, first: bool = False, wait_s: float | None = None):
         got = self.take(what, first=first, wait_s=wait_s)
+        ident = threading.get_ident()
+        outer = ident not in self._cpu_at           # a turn inside a turn is part of the same job
+        if outer:
+            self._cpu_at[ident] = [what, time.thread_time()]
         try:
             yield got
         finally:
+            if outer:
+                self._used()
+                self._cpu_at.pop(ident, None)
             self.give(got)
+
+    def _used(self) -> None:
+        """Count this thread's CPU time up to now for the job it is at, if it is at one."""
+        at = self._cpu_at.get(threading.get_ident())
+        if at is None:
+            return
+        now = time.thread_time()
+        with self._cv:
+            self._cpu[at[0]] = self._cpu.get(at[0], 0.0) + now - at[1]
+        at[1] = now
 
     def _again(self, what: str, depth: int) -> float:
         """Under the condition, the turn just let go: back in line for it, at the end."""
@@ -221,22 +308,25 @@ class Turns:
         """Between two parts of a job: when somebody waits, the turn is handed on and waited for
         again, at the end of the line: at once when a read for an order waits, else once the
         job has had the turn for SLICE_S. The seconds that took; 0 with nobody waiting, inside
-        the slice, and for a thread that has no turn."""
+        the slice, and for a thread that has no turn. A look being answered is waited for
+        first, by a thread that has no turn as well (``urgent``), and those seconds count."""
+        self._used()
         with self._cv:
+            stood = self._for_looks()
             if self._holder is not threading.current_thread():
-                return 0.0
+                return stood
             self._clear_dead()
             now = self._clock()
             if not self._line:
                 self._since = now                   # at work, and nobody is kept waiting
-                return 0.0
-            if not self._line[0].first and now - self._took < SLICE_S:
-                return 0.0                          # its slice is not over: the others wait for that
+                return stood
+            if not self._line[0].first and now - self._took - stood < SLICE_S:
+                return stood                        # its slice is not over: the others wait for that
             what, depth = self._what, self._depth
             self._holder, self._depth = None, 0
             self.count["handed"] += 1
             self._cv.notify_all()
-            return self._again(what, depth)
+            return stood + self._again(what, depth)
 
     @contextlib.contextmanager
     def away(self):
@@ -255,6 +345,28 @@ class Turns:
                 with self._cv:
                     self._again(what, depth)
 
+    @contextlib.contextmanager
+    def urgent(self, whose: str = ""):
+        """Around the answer to a look the model made (#1572): until it is given, and for
+        ``URGENT_S`` at the most, no other thread is given the turn and a job that pauses
+        stands still, so the look computes alone. ``whose``: '' for the model's own look,
+        ``FOR_A_TURN`` for one made for a turn (#1624), which is only what ``stood`` counts by.
+        """
+        ident = threading.get_ident()
+        with self._cv:
+            mine = ident not in self._looks
+            if mine:
+                self._looks[ident] = self._clock()
+                self._looks_of[ident] = whose
+        try:
+            yield
+        finally:
+            if mine:
+                with self._cv:
+                    self._looks.pop(ident, None)
+                    self._looks_of.pop(ident, None)
+                    self._cv.notify_all()
+
     # -- what the log is told --------------------------------------------------------------------
 
     def holder(self) -> str:
@@ -270,10 +382,21 @@ class Turns:
         return out
 
     def stats(self) -> dict:
-        """The counts since the last call, which start again."""
+        """The counts since the last call, which start again; and with them ``stood``, how
+        long jobs stood still for looks since the process began (#1630), which does not."""
         with self._cv:
             out, self.count = self.count, self._zero()
+            out["stood"] = {**self.stood, "of": dict(self.stood["of"])}
         return out
+
+    def cpu(self) -> dict:
+        """Since the last call: ``wall`` and ``process`` (CPU) seconds, and ``jobs``, the CPU
+        seconds of each heavy job up to its last pause or its end, with the turn or without."""
+        now, used = self._clock(), time.process_time()
+        with self._cv:
+            jobs, self._cpu = self._cpu, {}
+            (since, before), self._cpu_from = self._cpu_from, (now, used)
+        return {"wall": now - since, "process": used - before, "jobs": jobs}
 
 
 #: The process's turns.
@@ -297,6 +420,34 @@ def away():
     return TURNS.away() if enabled() else contextlib.nullcontext()
 
 
+def urgent(whose: str = ""):
+    """Around the answer to a look (``Turns.urgent``)."""
+    return TURNS.urgent(whose) if enabled() else contextlib.nullcontext()
+
+
+def locked(lock):
+    """``with heavy.locked(lock):`` takes ``lock`` the way a heavy job must (#1572): at once
+    when it is free, else with the turn handed on for the wait (``away``), so the lock's
+    holder can have the turn it may be waiting for."""
+    return _Locked(lock)
+
+
+class _Locked:
+    __slots__ = ("lock",)
+
+    def __init__(self, lock):
+        self.lock = lock
+
+    def __enter__(self):
+        if not self.lock.acquire(blocking=False):
+            with away():
+                self.lock.acquire()
+        return self.lock
+
+    def __exit__(self, *exc) -> None:
+        self.lock.release()
+
+
 def stats_line(stats: dict | None = None) -> str:
     """One line for the log from ``Turns.stats``; '' when no turn was taken."""
     got = TURNS.stats() if stats is None else stats
@@ -305,4 +456,34 @@ def stats_line(stats: dict | None = None) -> str:
     return (f"heavy turns since the last line: {got['taken']} taken, {got['waited']} of them "
             f"waited {got['waited_s']:.1f} s in all (longest {got['longest_s']:.1f} s), "
             f"{got['handed']} handed on between parts, {got['ahead'] + got['stuck']} jobs went "
-            f"ahead without one, {got['dead']} ended threads passed over")
+            f"ahead without one, {got['dead']} ended threads passed over"
+            + stood_words(got.get("stood")))
+
+
+def stood_words(stood: dict | None) -> str:
+    """The end of the turns line (#1630): how long jobs stood still for looks since the process
+    began (``Turns.stood``), and how much of that for the looks made for a turn. Said with
+    nothing to count as well, so a log without these words is one that cannot say."""
+    if not isinstance(stood, dict):
+        return ""
+    turn = (stood.get("of") or {}).get(FOR_A_TURN, 0.0)
+    return (f"; jobs stood still for looks {stood.get('times', 0)} times, "
+            f"{stood.get('s', 0.0):.1f} s since the start ({turn:.1f} s of them for a turn's looks)")
+
+
+def cpu_line(cpu: dict | None = None, most: int = 6) -> str:
+    """One line for the log from ``Turns.cpu``: how busy this process was and which jobs used the
+    time (#1603). One process computes on one core at the most, so a figure near 100% means that
+    its jobs wait for each other, and the rest names what takes no turn (chat, log, orders)."""
+    got = TURNS.cpu() if cpu is None else cpu
+    if got["wall"] <= 0:
+        return ""
+    jobs = sorted(got["jobs"].items(), key=lambda row: -row[1])
+    rest = max(0.0, got["process"] - sum(got["jobs"].values()))
+    parts = [f"{what} {s:.1f} s" for what, s in jobs[:most] if s >= 0.05]
+    others = sum(s for _, s in jobs[most:])
+    if others >= 0.05:
+        parts.append(f"{len(jobs) - most} other jobs {others:.1f} s")
+    return (f"CPU since the last line: {got['process']:.1f} s in {got['wall']:.1f} s "
+            f"({100 * got['process'] / got['wall']:.0f}% of a core): "
+            + ", ".join([*parts, f"without a turn {rest:.1f} s"]))
