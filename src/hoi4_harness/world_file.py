@@ -309,6 +309,8 @@ class Sources:
     log_date_any: str = ""
     #: alerts.Alert of this build (alerts.run over the PageContexts), most severe first.
     alerts: list = field(default_factory=list)
+    #: The detectors have not compared this build's save yet (#1642): ``alerts`` are older ones.
+    alerts_pending: bool = False
     #: False when no person plays: ``player`` is then another LLM-run country (#321).
     person: bool = True
     #: ``name`` answers kept for this build: (the public world, the names, {tag: name}).
@@ -2235,6 +2237,10 @@ def write_atomic(path: Path, text: str, attempts: int = 5, differs: bool = False
     return True
 
 
+#: The longest the alert worker waits for a build to read what its detectors need of the save.
+PIN_WAIT_S = 120.0
+
+
 @dataclass
 class AlertRun:
     """One run of the alert detectors: its build, and the seconds of both (#1632)."""
@@ -2247,6 +2253,43 @@ class AlertRun:
     #: the detectors after it, and how much of that was waiting for the heavy turn
     seconds: float
     turn_s: float = 0.0
+    #: #1642: the part of ``seconds`` before the run began, behind the runs of earlier builds
+    queued_s: float = 0.0
+    #: the CPU seconds of the detectors: far under their wall seconds, others had the interpreter
+    cpu_s: float = 0.0
+    #: the slowest detectors: (name, seconds, CPU seconds)
+    slowest: tuple = ()
+    #: readings of a save answered from what was kept, and read from its text (readings.COUNTS)
+    kept: int = 0
+    read: int = 0
+    #: whether the save worker's readings were there for this build's save
+    worker: bool = False
+    #: the builds whose runs still waited when this one was over
+    waiting: int = 0
+
+    def parts(self) -> str:
+        """Where the seconds went, for the log; '' for a run that did not say."""
+        if not self.slowest:
+            return ""
+        names = ", ".join(f"{name} {wall:.1f}/{cpu:.1f}" for name, wall, cpu in self.slowest)
+        return (f"; behind earlier runs {self.queued_s:.1f} s, CPU {self.cpu_s:.1f} s, slowest "
+                f"(wall/CPU) {names}; readings {self.kept} kept, {self.read} read, the save worker's "
+                f"{'there' if self.worker else 'not there'}; {self.waiting} more runs waiting")
+
+
+@dataclass
+class _AlertJob:
+    """One build's run of the detectors, waiting for the alert worker (#1642)."""
+
+    ctx: object
+    src: Sources
+    #: the tree's count of campaigns and reloads at the build: a run of an earlier one is dropped
+    epoch: int
+    at: float
+    save: tuple | None = None
+    report: Report | None = None
+    #: set once the context holds what it reads of its save (WorldFile._pin)
+    ready: threading.Event = field(default_factory=threading.Event)
 
 
 @dataclass
@@ -2288,7 +2331,7 @@ class WorldFile:
                  log_path: Path | None = None, game_dir: Path | None = None, index=None, layer=None,
                  run_dir: Path | None = None, fallback=None, reader: str = "llm",
                  observer=None, public=None, adapter=None, front=None, maps: bool = False,
-                 person: bool = True, pages: str = "now"):
+                 person: bool = True, pages: str = "now", alerts: str = "now"):
         """``observer`` (world.WorldObserver), ``public`` (a world_public.PublicWorld, or a
         WorldWatch / anything with ``.world``) and ``adapter`` (a logtail.LogTailAdapter) are the
         readers the game session already has (baked.GameSight): passed in, the tree parses no
@@ -2297,7 +2340,10 @@ class WorldFile:
         mapmodes.render_set) on each new save, when that module is there. ``pages``: "now"
         renders the registered pages inside each build; "after" (#1492, the play session) builds
         and publishes the sections first and renders the pages on a thread of their own, one at
-        a time, the pages a reader opened while old first."""
+        a time, the pages a reader opened while old first. ``alerts``: "now" runs the alert
+        detectors inside each build; "after" (#1642, the play session) on one thread of their
+        own, one build at a time in the order the builds were written, and tells ``alerts_out``
+        after each: no build waits for the detectors of another."""
         self.out = Path(out_dir)
         self.pages = pages
         #: registered page -> the sections it last rendered ("after"); rel file -> its page
@@ -2354,6 +2400,19 @@ class WorldFile:
         #: takes them out); each runs after its build's files are written.
         self._late_alerts: list = []
         self.alert_runs: collections.deque[AlertRun] = collections.deque(maxlen=200)
+        #: #1642 (``alerts="after"``): the builds whose detectors have not run, oldest first.
+        self.alert_mode = alerts
+        self.alerts_out = None                      # called with the alerts after each run
+        self.alerts_idle = None                     # called when no run is left
+        self._alert_jobs: collections.deque[_AlertJob] = collections.deque()
+        self._alert_busy = False                    # a run is waiting or under way
+        self._alerts_done = threading.Event()       # set while none is, and alerts_idle was told
+        self._alerts_done.set()
+        self._alert_thread: threading.Thread | None = None
+        self._alert_now: _AlertJob | None = None    # the run under way
+        self._compared: tuple | None = None         # the newest save whose run is over
+        self._epoch = 0
+        self._page_next: tuple | None = None        # the newest build's pages, not queued yet
         self._names: dict[str, str] | None = None
         self._save_key: tuple | None = None
         self._public = None
@@ -2393,6 +2452,7 @@ class WorldFile:
                     self._on_disk = {}
                     self.last = None
                     self.alerts, self._late_alerts = [], []
+                    self._epoch += 1
             return
         if gate is not None and gate.held and gate.poll():
             with self._lock:
@@ -2780,10 +2840,13 @@ class WorldFile:
                 self._page_of.clear()
                 self._page_save.clear()
                 built = [sec for sec in built if sec.source != "page" or sec.path in base]
-                self.alerts = []
+                self.alerts, self._late_alerts = [], []
+                self._epoch += 1
             # #1632: until this build's detectors have run, its INDEX keeps the alerts of the
             # last run, each with its own date: no alert is out of a reader's sight meanwhile
             src.alerts = list(self.alerts)
+            # #1642: and says so where a save's own alerts are still to come
+            src.alerts_pending = self.alert_mode == "after" and self._save_key != self._compared
             state = self._state
             first = state["generation"] == 0
             texts = {sec.path: sec.text() for sec in built}
@@ -2826,6 +2889,7 @@ class WorldFile:
             if written:
                 self._put(STATE_FILE, json.dumps(state, ensure_ascii=False))
             generation = state["generation"]
+            job = self._alert_job(ctx, src, base) if self.alert_mode == "after" else None
         seconds["write"] = time.time() - started
         chars = sum(len(text) for text in self._texts.values())
         report = self.last = Report(generation, src.date, len(self._texts), written, chars,
@@ -2836,6 +2900,14 @@ class WorldFile:
         # in a war the detectors, with the turns handed on between them, kept finished sections
         # from their reader for up to two minutes. The INDEX does list the alerts: it is written
         # again with them, unless a newer build has written its own meanwhile (_detect).
+        if job is not None:
+            # #1642: on the alert worker's thread, in the order the builds were written
+            job.report = report
+            try:
+                self._pin(ctx)
+            finally:
+                job.ready.set()
+            return report
         kept = src.alerts
         self._detect(ctx, src, report)
         with self._lock:
@@ -2879,15 +2951,135 @@ class WorldFile:
                                         sum(report.seconds.values()), time.time() - started,
                                         took.get("heavy turn", 0.0)))
 
+    # -- the alert worker (#1642) --------------------------------------------------------------
+
+    def _alert_job(self, ctx, src: Sources, base) -> _AlertJob:
+        """Under the lock, as the build is written: its run of the detectors, last in the line."""
+        job = _AlertJob(ctx, src, self._epoch, time.time(), save=self._save_key)
+        self._alert_busy = True
+        self._alerts_done.clear()
+        self._alert_jobs.append(job)
+        self._page_next = (ctx, set(base), self._pictured())
+        if self._alert_thread is None:
+            self._alert_thread = threading.Thread(target=self._alert_loop, name="world-alerts",
+                                                  daemon=True)
+            self._alert_thread.start()
+        return job
+
+    @staticmethod
+    def _pin(ctx) -> None:
+        """What the detectors read through the session's readers, read while those still have
+        this build's save: the text, and the front model (front_model keeps it by context)."""
+        try:
+            ctx.save_text   # noqa: B018 - kept in the context
+            from . import front_model
+
+            front_model.from_context(ctx)
+        except Exception:  # noqa: BLE001 - the detector that asks for it says so
+            pass
+
+    def comparing(self) -> bool:
+        """Whether a build's detectors are still to run or running."""
+        return self._alert_busy
+
+    def alerts_behind(self) -> tuple[int, float]:
+        """How many builds' runs are waiting or under way, and the seconds since the oldest of
+        those builds was written."""
+        with self._lock:
+            jobs = ([self._alert_now] if self._alert_now is not None else []) + list(self._alert_jobs)
+        return len(jobs), time.time() - jobs[0].at if jobs else 0.0
+
+    def alerts_done(self, wait: float = 0.0) -> bool:
+        """Whether every build's detectors have run, waited for at most ``wait`` seconds."""
+        return self._alerts_done.wait(wait)
+
+    def _alert_loop(self) -> None:
+        """Every run that waits, one after the other; then the thread ends (the next build
+        begins another)."""
+        while True:
+            with self._lock:
+                if self._stop.is_set():
+                    self._alert_jobs.clear()
+                job = self._alert_jobs.popleft() if self._alert_jobs else None
+                self._alert_now = job
+                if job is None:
+                    self._alert_busy, self._alert_thread = False, None
+            if job is None:
+                break
+            try:
+                self._alert_run(job)
+            except Exception as exc:  # noqa: BLE001 - the next build's run must still come
+                self.error = f"alerts: {type(exc).__name__}: {exc}"
+            # The newest build's pages go after the run under way when it was written, whatever
+            # came of that run, and never behind the whole line.
+            with self._lock:
+                pages, self._page_next = self._page_next, None
+            if pages is not None and self.pages == "after" and not self._stop.is_set():
+                self._queue_pages(*pages)
+        self._say(self.alerts_idle)
+        with self._lock:
+            if not self._alert_busy:
+                self._alerts_done.set()
+
+    def _say(self, to, *args) -> None:
+        if to is not None:
+            try:
+                to(*args)
+            except Exception as exc:  # noqa: BLE001 - a listener must never cost the alerts
+                self.error = f"alerts: {type(exc).__name__}: {exc}"
+
+    def _alert_run(self, job: _AlertJob) -> None:
+        """The detectors over the build before ``job``'s and its own. The builds come in their
+        order, so nothing is compared twice and nothing left out: what stood only in a build
+        that a newer one has followed is in the alerts after this run, and once after the next."""
+        from . import alerts as A
+        from . import heavy, readings
+
+        if not job.ready.wait(PIN_WAIT_S):
+            raise TimeoutError(f"the build of {job.src.date} did not read its save in {PIN_WAIT_S:.0f} s: "
+                               "the next run compares with the build before it")
+        if job.epoch != self._epoch:
+            return                                  # another campaign, or an earlier save loaded
+        began, took, each = time.time(), {}, []
+        before = dict(readings.COUNTS)
+        with heavy.turn(f"{self.me or 'the tree'}'s alerts") as turn:
+            if getattr(turn, "waited", 0.0) >= heavy.COUNTED_S:
+                took["heavy turn"] = turn.waited
+            found = A.run(self._prev_ctx, job.ctx, between=lambda: _handed_on(took),
+                          took=lambda *row: each.append(row))
+        with self._lock:
+            if job.epoch != self._epoch or self._stop.is_set():
+                return
+            self.alerts = _with_late(found, self._late_alerts)
+            self._late_alerts = found if self._alert_jobs else []
+            self._prev_ctx, self._compared = job.ctx, job.save
+            waiting, last = len(self._alert_jobs), self._last
+            pending = self._save_key != self._compared
+            if last is not None and (last[0].alerts, last[0].alerts_pending) != (self.alerts, pending):
+                last[0].alerts, last[0].alerts_pending = list(self.alerts), pending
+                try:
+                    self._write_index()
+                    if self.last is not None:
+                        self.last.index_chars = len(self._texts[INDEX])
+                except OSError as exc:              # the next build writes it; the alerts go out
+                    self.error = f"alerts: {type(exc).__name__}: {exc}"
+        now = time.time()
+        self.alert_runs.append(AlertRun(
+            job.report.generation, job.src.date, job.src.save_date, sum(job.report.seconds.values()),
+            now - job.at, took.get("heavy turn", 0.0), began - job.at, sum(row[2] for row in each),
+            tuple(sorted(each, key=lambda row: -row[1])[:3]), readings.COUNTS["kept"] - before["kept"],
+            readings.COUNTS["read"] - before["read"], readings.from_worker(job.ctx.save_text), waiting))
+        self._say(self.alerts_out, list(self.alerts))
+
     # -- the page worker (#1492) ---------------------------------------------------------------
 
     def _pictured(self):
         """The save the observer's picture is of now: a page job renders only while it holds."""
         return getattr(getattr(self, "_observer", None), "_key", None)
 
-    def _queue_pages(self, ctx, base) -> None:
+    def _queue_pages(self, ctx, base, pictured=None) -> None:
         with self._lock:
-            self._page_job = (ctx, set(base), self._pictured())
+            self._page_job = (ctx, set(base), pictured or self._pictured())
             if self._page_thread is None or not self._page_thread.is_alive():
                 self._page_thread = threading.Thread(target=self._page_loop, name="world-pages",
                                                      daemon=True)
@@ -3141,8 +3333,12 @@ class WorldFile:
             lines += [""] + war
         found = [a.line() for a in getattr(src, "alerts", []) or [] if a.kind != "intel_problem"]
         found += [a for a in alerts(src) if a not in found]
-        if found or src.notes:
+        pending = getattr(src, "alerts_pending", False)
+        if found or src.notes or pending:
             lines += ["", "## Alerts"] + [f"- {a}" for a in found[:12]]
+            if pending:
+                lines.append(f"- (what is new in the save of {src.save_date} is still being compared: "
+                             "its alerts come in a moment)")
             lines += [f"- (reader problem) {note}" for note in src.notes[:4]]
         since = cursor.get("n", 0)
         new = [e for e in state["changes"] if e["n"] > since]
@@ -3497,9 +3693,9 @@ class WorldFile:
     def stop(self) -> None:
         self._stop.set()
         self._page_wake.set()
-        thread = self._page_thread
-        if thread is not None and thread is not threading.current_thread():
-            thread.join(10.0)
+        for thread in (self._page_thread, self._alert_thread):
+            if thread is not None and thread is not threading.current_thread():
+                thread.join(10.0)
 
     def _run(self, poll_seconds: float) -> None:
         while not self._stop.is_set():

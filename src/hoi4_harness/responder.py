@@ -239,6 +239,8 @@ TREE_TICK_S = 1.0
 #: long has passed (#1526): the tick goes on without it, so nothing else would show that the
 #: tree's pages are that old until the pass ends, or that it never does.
 TREE_LONG_S = 60.0
+#: The same for a build whose alerts are not out yet (#1642, world_file.WorldFile.alerts_behind).
+ALERTS_LONG_S = 60.0
 #: Seconds between two lines of what the heavy turns did (#1553), while any was taken.
 TURNS_SAID_S = 60.0
 #: Seconds between two ticks of ``baked --chat`` (it was a fixed 2 s sleep; an urgent wake runs
@@ -906,6 +908,8 @@ class Responder:
         self.world_news.events_fn = lambda: getattr(self.news, "events", None)
         #: Set when a fast wake wants the tick sooner (an urgent alert: the speak-first turn).
         self.kick = threading.Event()
+        if hasattr(sight, "alerts_kick"):
+            sight.alerts_kick = self.kick.set       # #1642: a new alert of the tree's alert thread
         self._wake_lock = threading.RLock()
         self._urgent: list = []
         self._tree_lines: list[str] = []
@@ -5373,7 +5377,16 @@ class Responder:
             self._log(f"responder {self.tag}: world tree: alerts of build {ran.generation} for "
                       f"{ran.date or '?'} " + (f"(save of {ran.save_date}) " if ran.save_date else "")
                       + f"out in {ran.build_s + ran.seconds:.1f} s: build {ran.build_s:.1f} s, "
-                      f"detectors {ran.seconds:.1f} s (heavy turn {ran.turn_s:.1f} s)")
+                      f"detectors {ran.seconds:.1f} s (heavy turn {ran.turn_s:.1f} s)" + ran.parts())
+        behind = getattr(tree, "alerts_behind", None)
+        if behind is not None:
+            # #1642: runs on their own thread that fall behind, or one that does not end
+            count, old = behind()
+            now = time.monotonic()
+            if old >= ALERTS_LONG_S and now - getattr(self, "_alerts_long_said", -1e9) >= ALERTS_LONG_S:
+                self._alerts_long_said = now
+                self._log(f"responder {self.tag}: world tree: the alerts of a build have been on their way "
+                          f"for {old:.0f} s ({count} builds' runs waiting or under way)")
         pages = getattr(tree, "last_pages", None)
         if pages is not None and pages != getattr(self, "_tree_pages_said", None):
             self._tree_pages_said = pages
@@ -5751,7 +5764,11 @@ class Responder:
                 self.world_news.line(line)
         for date, text in news:
             self.world_news.note(date, text)
-        found = self._new_standing(self._tree_pass(lines)) if self.sight is not None else []
+        standing = self._tree_pass(lines)
+        found = self._new_standing(standing) if self.sight is not None else []
+        read = getattr(self.sight, "alerts_read", None)
+        if read is not None:
+            read(standing)                      # #1642: these need not stand for the next tick
         self._tree_health()
         found += self.line_alerts(lines)
         self._fresh(demand=False)                                      # #1082: weekly

@@ -203,6 +203,7 @@ def test_1173_the_watch_times_each_part_of_its_pass_and_the_sight_its_share(tmp_
     assert list(sight.save_parts) == ["tree", "views", "names", "others"]
     assert sum(sight.save_parts.values()) <= watch.last_parts["listeners"] + 0.05
     assert sight.tree.last.generation == 1               # the tree was built in that pass
+    assert sight.tree.alerts_done(20)                    # (its detectors run beside it, #1642)
     said: list[str] = []
     me = SimpleNamespace(tag="SWE", _log=said.append, _now_date=lambda: "1936-03-05", sight=sight,
                          _tree_count=[0, 0.0, 0, 0])

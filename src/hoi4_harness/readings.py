@@ -13,10 +13,11 @@ read with (the tag, the sides of a war: compared by value) and the ``objects`` (
 the very same object, held here). ``make`` must answer from those alone.
 
 Every answer is handed out as a copy and a copy is what is kept, so a caller that changes its
-answer changes nobody else's. The readings of TEXTS_KEPT texts stay (the two a build compares).
-After a save pass those of every text that nothing reads any more go (hooks.settle_texts), which
-leaves one save's readings; a reading holds no text. ``HOI4_DETECTOR_READINGS=0`` turns the
-keeping off: every reading is then read from its text each time, as before.
+answer changes nobody else's. The readings of TEXTS_KEPT texts stay (the two a build
+compares, and the next save's). After a save pass those of every text that nothing reads any
+more go (hooks.settle_texts), which leaves one save's readings; a reading holds no text.
+``HOI4_DETECTOR_READINGS=0`` turns the keeping off: every reading is then read from its text
+each time, as before.
 """
 
 from __future__ import annotations
@@ -27,8 +28,9 @@ import threading
 
 from . import hooks
 
-#: The texts whose readings stay: the two a build compares.
-TEXTS_KEPT = 2
+#: The texts whose readings stay: the two a build compares, and the next save's, whose readings
+#: the save worker may send before the comparison on the alert thread is over (#1642).
+TEXTS_KEPT = 3
 _LOCK = threading.Lock()
 
 
@@ -37,10 +39,11 @@ class _Of:
     hooks.settle_texts lets go by); ``facts`` are the answers by (name, values), each with the
     objects it was read with."""
 
-    __slots__ = ("ident", "facts")
+    __slots__ = ("ident", "facts", "worker")
 
     def __init__(self, ident: int):
         self.ident = ident
+        self.worker = False         # the save worker's readings are among them
         self.facts: dict[tuple, tuple[tuple, object]] = {}
 
 
@@ -201,6 +204,14 @@ def _take(at: tuple, ident: int, found: dict) -> None:
             of = _KEPT[at] = _Of(ident)
         for key, answer in found.items():
             of.facts.setdefault(key, ((), answer))
+        of.worker = True
+
+
+def from_worker(text: str) -> bool:
+    """Whether the save worker's readings of ``text`` are here (the log of an alert run)."""
+    with _LOCK:
+        of = _KEPT.get(mark(text)) if text else None
+    return of is not None and of.worker
 
 
 def texts_kept() -> int:

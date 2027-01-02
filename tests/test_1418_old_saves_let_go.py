@@ -406,7 +406,10 @@ class Session:
         os.utime(self.path, (self.stamp, self.stamp))
         self.day = f"1936-{2 + k:02d}-03"
         self.log.write_text(log_lines(day=f"1936.{2 + k:02d}.03"), encoding="utf-8")
-        return self.watch.check(settle_seconds=0)
+        read = self.watch.check(settle_seconds=0)
+        # #1642: the detectors compare the two saves beside the pass; then the older one goes
+        assert self.sight.tree is None or self.sight.tree.alerts_done(60)
+        return read
 
     def pages(self) -> dict[str, str]:
         return {str(p.relative_to(self.out)).replace("\\", "/"): p.read_text(encoding="utf-8")
