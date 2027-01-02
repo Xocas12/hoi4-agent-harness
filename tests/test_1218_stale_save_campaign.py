@@ -182,4 +182,4 @@ def test_355_an_old_game_log_from_the_last_launch_is_not_this_games_load_date(tm
 def test_355_the_responder_marks_the_session_before_it_reads_a_save():
     source = Path(baked.__file__).with_name("cli.py").read_text(encoding="utf-8")
     body = source[source.index("def cmd_baked"):source.index("def _baked_chat")]
-    assert body.index("W.begin_campaign(game_log)") < body.index("baked.GameSight.build(")
+    assert body.index("W.begin_campaign(game_log") < body.index("baked.GameSight.build(")

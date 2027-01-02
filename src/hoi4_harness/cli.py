@@ -1008,12 +1008,19 @@ def cmd_baked(args: argparse.Namespace) -> int:
         keep_brief(run_dir, args.brief)
     brief = read_brief(run_dir)
     game_log = (user / "logs" / "game.log") if user else None
+    if not getattr(args, "restarted", False):
+        # #908: before any reader opens it; a restarted responder keeps its running game's log
+        from .old_log import set_aside_old_log
+
+        aside = set_aside_old_log(game_log)
+        if aside is not None:
+            print(f"game.log held another game's lines: set aside as {aside.name}", flush=True)
     if user:
         # From here a save must belong to this session's game (world.fits): a stale autosave of
         # another campaign in the folder is never the AI's picture of the world (rehearsal 12-18).
         from . import world as W
 
-        W.begin_campaign(game_log)
+        W.begin_campaign(game_log, start_save=os.environ.get(W.START_SAVE_ENV))
     # The live lines, the own country and the save's world, built once: the plan's read of the
     # newest save is kept for the chat (it takes about two minutes on a 74 MB save).
     from .world_file import TREE_ROOT, begin_tree

@@ -1056,6 +1056,27 @@ def undone_by(w: World, c: Claim, together: int) -> str:
     return "the game's naval AI"
 
 
+def not_ordered(w: World, ids, book: Standing, parent: int | None = None) -> str:
+    """#1519: what the save already shows new wings ``ids`` doing that the LLM did not order
+    ('' for nothing): the game's AI can give a wing a mission or another base before the wing is
+    held. ``parent``: the wing they were split off, whose own ordered mission they may fly."""
+    given = {c.check[1] for i in (*ids, parent)
+             if (c := book.claims.get(("wing", i, "mission"))) is not None}
+    out = []
+    for i in ids:
+        x = w.wings[i]
+        does = []
+        if x.mission and not any(x.mission & int(m) for m in given):
+            does.append(f"on {an.air_mission(x.mission)}"
+                        + (f" in region {x.region}" if x.region else ""))
+        if x.transferring is not None:
+            does.append(f"on its way to base {x.transferring}")
+        if does:
+            out.append(f"wing {i} is already {' and '.join(does)}, which you did not order: it goes "
+                       "on with that until you give it your own mission, region or base")
+    return "; ".join(out)
+
+
 class Standing:
     """The LLM's standing orders for wings and task forces it claimed (one claim per unit and
     field). :meth:`review` compares a later save: a claim the AI moved back is posted again at
@@ -1286,8 +1307,9 @@ class Standing:
             self._resolve_splits(w)
             for ident in self._resolve_deploys(w):
                 # a save later than the order's own showed it: the LLM is told now
+                busy = not_ordered(w, [ident], self)
                 self.notes.append(f"your deploy shows now: {self.claims['wing', ident, 'held'].what}"
-                                  "; its mission and region are yours to give")
+                                  "; " + (busy or "its mission and region are yours to give"))
             moved: dict[tuple[str, int], int] = {}
             for c in self.claims.values():
                 if judged(c) and shows(w, c.kind, c.id, c.check) is False:
