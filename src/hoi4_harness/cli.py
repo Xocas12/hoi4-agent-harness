@@ -1534,6 +1534,9 @@ def _steady_save(responder, link, tag: str, person: str | None) -> None:
     from . import cmdchannel, save_guard
 
     if person is not None or link is None:
+        # #1588: the log says that there is none, and why
+        save_guard.not_steady("a person plays a country" if person is not None
+                              else "this session has no command DLL to ask through")
         return
 
     def channel():

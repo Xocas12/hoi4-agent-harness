@@ -2284,6 +2284,7 @@ class WorldFile:
         self._page_of: dict[str, str] = {}
         #: the registered pages opened while old, in the order asked: rendered first
         self._page_want: list[str] = []
+        self._page_save: dict[str, str] = {}        # page -> date of the save it was last rendered from
         self._page_job = None
         self._page_wake = threading.Event()
         self._page_thread: threading.Thread | None = None
@@ -2750,6 +2751,7 @@ class WorldFile:
                 self._state = self._fresh_state()
                 self._page_secs.clear()
                 self._page_of.clear()
+                self._page_save.clear()
                 built = [sec for sec in built if sec.source != "page" or sec.path in base]
             state = self._state
             first = state["generation"] == 0
@@ -2846,10 +2848,15 @@ class WorldFile:
                         self._page_job = None
 
     def _page_order(self, done: set[str]) -> list[str]:
+        """The pages still to render: those asked for, then the one from the oldest save first
+        (pages of one save in the order they were registered). A round ends when the picture moves
+        on, and the next one always began with the same pages: in U1599A the later ones stood for
+        42 game days (#1602)."""
         load_pages()
         with self._lock:
             want = [p for p in self._page_want if p in _PAGES and p not in done]
-        return want + [p for p in _PAGES if p not in done and p not in want]
+            rest = [p for p in _PAGES if p not in done and p not in want]
+            return want + sorted(rest, key=lambda p: self._page_save.get(p, ""))
 
     def _run_pages(self, job) -> bool:
         """Render every page of ``job`` once, asked-for pages first, publishing each as it is
@@ -2891,6 +2898,7 @@ class WorldFile:
                 if self._page_job is not job:
                     return False
                 self._publish_page(path, secs)
+                self._page_save[path] = ctx.save_date
                 if path in self._page_want:
                     self._page_want.remove(path)
             done.add(path)

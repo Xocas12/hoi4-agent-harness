@@ -138,7 +138,8 @@ def routed(rig, **kw):
 
 def many(tmp_path, monkeypatch, **kw):
     rig = _made_up(monkeypatch, Many(tmp_path, **kw))
-    monkeypatch.delenv("HOI4_SAVE_ORDER_DAYS", raising=False)
+    for env in ("HOI4_SAVE_ORDER_DAYS", "HOI4_SAVE_PLAIN_DAYS"):
+        monkeypatch.delenv(env, raising=False)
     return rig
 
 
@@ -166,9 +167,11 @@ def test_1582_a_rebase_of_one_wing_leaves_the_save_good_for_an_order_on_another(
     got = r(wing("mission", 31, mission="interception"))
     assert got.ok and len(rig.asked) == 1, "a save was asked for over another wing's rebase"
     assert "placed by the save of 1941.6.1.12 (asked for" in got.text
-    # the wing that was rebased: where it is now, only a save from after the rebase says
+    # the wing that was rebased: whether it is still on its way, only a save from after the
+    # rebase says (#1588: a region reads that; the orders that do not are placed by the save
+    # in hand, tests/test_1588_order_saves.py)
     moved = rig.t
-    got = r(wing("period", 28, period="night"))
+    got = r(wing("region", 28, region=9))
     assert got.ok and len(rig.asked) == 2 and "placed by" not in got.text
     assert rig.reads[-1] > moved - 1.0 and rig.asked[-1] > rig.commands[0][0]
 
@@ -242,10 +245,11 @@ def test_1582_a_save_of_more_game_days_than_the_limit_does_not_place_an_order(tm
     r = routed(rig)
     theirs(rig)
     rig.sleep(20.0)
-    rig.hours += 24.0 * G.ORDER_DAYS - 1.0      # inside the limit: that save places the order
+    # (#1588: a wing's mission posts nothing read from the save, and its limit is PLAIN_DAYS)
+    rig.hours += 24.0 * G.PLAIN_DAYS - 1.0      # inside the limit: that save places the order
     got = r(wing("mission", 28, mission="interception"))
     assert got.ok and len(rig.asked) == 1 and "placed by the save of" in got.text
-    rig.hours += 2.0                            # 2.5 game days and an hour, 20 s on the wall clock
+    rig.hours += 2.0                            # the limit and an hour, 20 s on the wall clock
     got = r(wing("mission", 31, mission="interception"))
     assert got.ok and len(rig.asked) == 2 and "placed by" not in got.text
     # the game stands still (a hold): the seconds count as before
@@ -264,7 +268,8 @@ def test_1582_the_limit_in_game_days_is_a_setting_and_is_read_at_each_order(tmp_
     rig.hours += 24.0
     monkeypatch.setenv("HOI4_SAVE_ORDER_DAYS", "0.5")
     assert G.order_days() == 0.5
-    assert r(wing("mission", 28, mission="interception")).ok and len(rig.asked) == 2
+    # (#1588: an area names a fleet read from the save, and this limit is its own)
+    assert r(fleet("add_region", 7156, region=30)).ok and len(rig.asked) == 2
     monkeypatch.setenv("HOI4_SAVE_ORDER_DAYS", "soon")
     assert G.order_days() == G.ORDER_DAYS
 
@@ -308,9 +313,11 @@ def test_1582_an_order_the_game_refuses_is_placed_again_only_when_it_names_a_fle
     got = r(wing("region", 28, region=9))
     assert not got.ok and got.guard and len(rig.asked) == 1, got.text
     assert [command for command, _values in rig.refused] == ["CStratAirEnableMissionCommand"]
-    assert re.search(r"refused by the game's own check; it was placed by the save of "
-                     r"1941\.6\.1\.12 \(asked for 1\d s ago\), and a save of now would post the "
-                     r"same order", got.text), got.text
+    assert re.search(r"refused by the game's own check; the game gives no reason\. It refuses a "
+                     r"region for a wing that is on its way to another base \(the air view shows "
+                     r"a transfer under way\), and that is not its only cause; it was placed by "
+                     r"the save of 1941\.6\.1\.12 \(asked for 1\d s ago\), and a save of now "
+                     r"would post the same order", got.text), got.text
     assert "a save asked for just now" not in got.text
     assert ("wing", 28, "region") not in r.book.claims and rig.commands == []
     # a fleet's area: the fleet is read from the save, and the AI has moved the task force
@@ -470,8 +477,9 @@ TOUCHED = [
     (anc.Plan("CNavyRepairModeCommand", {"tf_id": [7156], "mode": 1}, ""), ()),
     (anc.Plan("CDeployAirWingCommand", {"base_id": 9, "sub_unit": "fighter"}, "", "wing", (),
               ("deploy", ("fighter", 9, 100))), ()),
+    # (#1588: a rebase touches the wing's transfer, which a region and a cancel read)
     (anc.Plan("CStratAirTransferCommand", {"wing_id": 28, "base_id": 9}, "", "wing", (28,),
-              ("base", 9)), (("wing", 28),)),
+              ("base", 9)), (("transfer", 28),)),
     (anc.Plan("CStratAirCancelTransferCommand", {"wing_id": 28}, "", "wing", (28,), ("held", 4)),
      (("wing", 28),)),
     (anc.Plan("CStratAirSplitCommand", {"wing_id": 28, "split_amount": 40}, "", "wing", (28,),
@@ -481,10 +489,11 @@ TOUCHED = [
     (anc.Plan("CNavalMissionMoveCommand", {"tf_id": [7156, 7160], "province": 3, "safe": 0}, "",
               "task_force", (7156, 7160), ("moving_to", 3)),
      (("task_force", 7156), ("task_force", 7160))),
+    # (#1588: an area touches the fleet, and not the task force the order named)
     (anc.Plan("CNavalMissionSetRegionsCommand", {"tf_id": 7157, "region": [30]}, "", "task_force",
-              (7156,), ("has_region", 30)), (("fleet", 7157), ("task_force", 7156))),
+              (7156,), ("has_region", 30)), (("fleet", 7157),)),
     (anc.Plan("CNavalMissionAddRegionCommand", {"tf_id": 7157, "region": 30}, "", "task_force",
-              (7156,), ("has_region", 30)), (("fleet", 7157), ("task_force", 7156))),
+              (7156,), ("has_region", 30)), (("fleet", 7157),)),
     (anc.Plan("CNavalMissionRemoveRegionCommand", {"tf_id": 7157, "region": [30]}, ""),
      (("fleet", 7157),)),
     (anc.Plan("CSetFleetHomeBaseCommand", {"tf_id": 7157, "naval_base": 241, "move": 0}, ""),

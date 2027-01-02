@@ -670,7 +670,8 @@ measure; nothing here was timed beside a game.
   save when it was asked for after the country's last post that could change what the read
   shows and is at most `HOI4_SAVE_RECENT_DAYS` game days (2.5) and `HOI4_SAVE_RECENT_S`
   seconds (45) old. Once 7 saves were asked for in five minutes or 42 in thirty, a save that
-  can wait comes 120 s after the last; one an order needs is never held. The watch looks for
+  can wait comes 90 s after the last (120 s until #1588); one an order needs is never held.
+  The watch looks for
   a new save every second and reads it once its stamp has stood and the file ends whole. On
   a PC with 16 logical processors and 8 GB of memory free the responders of such a game take
   no save turn (four countries parsing one 88 MB save at the same moment were each done in
@@ -714,6 +715,52 @@ measure; nothing here was timed beside a game.
   2.5 at the oldest. What is left is mostly not this route's: the reads of production and
   intelligence after the country's own posts, the deploys, and the steady save. Nothing of
   this has run beside a game yet.
+* Fewer saves for the same orders, second part (#1588, `save_guard.APART`,
+  `airnavy_cmd.as_ordered`, `deskcmd.AirNavyRoute`). Under the rules of #1582 the requests
+  of U1573B still gave 68 saves per 30 minutes and those of U1573A 51, against a limit of
+  45. By the records, 37 of U1573B's were asked for before a wing or fleet order: 17 because
+  the save in hand was more than 2.5 game days old, which at 273 game days an hour is 33 s,
+  less than the gap between two steady saves, and 16 over the route's own post on a unit the
+  order named. And every order through the mod (801 answers to events and 337 orders to
+  units in those 30 minutes) sent the next read of the production lines and of the agency
+  back for a save of its own. Five rules changed.
+  An order through the mod counts for the reads its delivery can change: an order to units
+  that are there for none of the four, `steer_army` for the lines, an answer to events for
+  the lines, requests and diplomacy (what its option gives when the event fires can be
+  factories or equipment as well as a war), any other name for all of them as before.
+  A rebase the route posted is put over a save asked for before it: the wing is on its way
+  to the ordered base with no mission and no region. A mission, a period, an aggressiveness
+  and a further rebase are placed by the save in hand, and a mission so ordered waits for
+  the arrival. A region and a cancelled rebase read whether a transfer is under way and are
+  placed by a save asked for after the rebase: the game took regions 14 to 37 game hours
+  after a wing's rebase in the two runs and refused others days later, so the route can
+  assume neither.
+  An area or a home base marks its fleet and not the task force the order named, and a task
+  force's ordered mission is put over a save asked for before it, so a mission and then an
+  area for a fleet in reserve are placed by one save.
+  A save places an order that posts nothing read from it for `HOI4_SAVE_PLAIN_DAYS` game
+  days (5). An area or a home base keeps `HOI4_SAVE_ORDER_DAYS` (2.5), a deploy and a split
+  a save of now, and a claim's clocks start at the game's hour of its post, not at the hour
+  of a save that can be five days older. An order sent and not answered marks every unit
+  it names, whatever its command.
+  With the budget used up a save that can wait comes 90 s after the last, not 120 (the
+  longest stretch without a save in U1573A's replay was 124 s, 6.6 game days).
+  The steady save says in the log when it starts and stops for a responder, when its budget
+  holds it back, how often in each five minutes, and when no longer; a responder that asks
+  for none says why. U1573B's came twice in 30 minutes, and no line said why.
+  Replayed order by order: 47 saves per 30 minutes for U1573A's requests (between two saves
+  36 s at the median and 94 s at the longest, 1.9 and 5.0 game days) and 57 for U1573B's
+  (27 s and 94 s, 2.1 and 7.1 game days). No order waits more than 3.4 s longer than under
+  #1582; the save an order is placed by is 0.8 and 0.9 game days old at the median and 4.0
+  and 4.9 at the oldest. Both counts are over the limit of 45 that stood when this was
+  built, by 2 and by 12; the limit for the next war run was then set at under 60, before
+  that run. What is left: the orders' own saves (22 of U1573B's before a wing or fleet
+  order, 8 before a deploy), the reads of the lines after an answer to events (3 of
+  U1573B's 11), the read-backs of the agency and of the lines (#1589), and deploys (#1590).
+  A save stops the game's clock for 3.3 s at the median (U1573B, 93 saves; 3.1 s in
+  U1573A), and that is the game's own writing: the file's last write comes 3.5 s after the
+  post, and the clock moves again in the same second. It is 20% of U1573B's wall time and
+  13% of U1573A's. Nothing of this has run beside a game yet.
 * The public half of a save is parsed once for all countries (#1591, `shared_parse.py`,
   `save_worker.py`). Four responders each parsed the same public half of each save and only
   then their own. Where nobody plays and the PC reads at once (#1572's measure), the first

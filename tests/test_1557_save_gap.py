@@ -367,7 +367,9 @@ def test_1557_an_order_that_needs_a_save_of_its_own_asks_at_once_whatever_the_ga
     assert r(MISSION).ok                        # the first save
     assert r(REBASE).ok and len(rig.asked) == 1     # placed by it; where the wing is now, a later one says
     moved, start = rig.t, rig.t
-    got = r(NIGHT)
+    # #1588: a region reads whether the wing is still on its way, which only a save asked for
+    # after the rebase says (a period is placed by the save in hand, with the rebase over it)
+    got = r(REGION)
     assert got.ok and len(rig.asked) == 2 and "placed by" not in got.text
     assert rig.asked[1] - rig.asked[0] < 10.0 < G.every()       # seconds after the last save
     assert rig.t - start < 2 * rig.write_s                      # the wait is that save's writing

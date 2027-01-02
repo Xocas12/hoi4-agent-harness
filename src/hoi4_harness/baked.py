@@ -537,8 +537,10 @@ class Delivery:
         """The mod's route: the live channel, or the plan."""
         from . import live_routes, save_guard
 
-        save_guard.posted()        # #1455: no read before an order takes a save older than this
         name = str((order or {}).get("name") or "?")
+        # #1455: no read before an order takes a save older than this. #1588: by the order's
+        # name, for the reads its delivery can change (save_guard.APART)
+        save_guard.posted(name)
         if not self.enabled:
             why = "the live channel is off (no --live-channel)"
             return self._done(order, self._plan(name, why), why)

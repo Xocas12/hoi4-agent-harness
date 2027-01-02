@@ -5515,6 +5515,7 @@ class Responder:
             counts = heavy.TURNS.stats()
             if any(counts.get(key) for key in ("waited", "handed", "ahead", "stuck", "dead")):
                 self._log(f"responder {self.tag}: {heavy.stats_line(counts)}")
+                self._log(f"responder {self.tag}: {heavy.cpu_line()}")
         except Exception as exc:  # noqa: BLE001 - lines for the log; the tick goes on
             if not getattr(self, "_turns_failed", False):
                 self._turns_failed = True
