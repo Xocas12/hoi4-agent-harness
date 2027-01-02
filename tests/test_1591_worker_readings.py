@@ -102,16 +102,26 @@ def test_1591_a_detector_says_the_same_from_the_workers_readings_and_reads_no_sa
 
 def test_1591_the_pages_take_the_workers_pictures_and_do_not_change(tmp_path, monkeypatch):
     """The ciphers of the espionage page need the game's files, which the worker has not."""
-    _, spy = _spy_contexts(tmp_path)
+    done, spy = _spy_contexts(tmp_path)
+    # decrypted once and its bonus used since: only the files say that 6000 is not enough now
+    used = dlc._ctx(dlc._spy_save(**{
+        '{ target="FRA" decryption=yes amount=6000 }':
+            '{ target="FRA" decryption=yes amount=6000 date="1939.9.1.1" }',
+        'date="1939.10.1.2"': 'date="1939.12.1.2"'}), index=done.index)
     _, fleet = _sea_contexts(tmp_path)
-    plain = [spy_page.render(spy), navy_page.render(fleet), air_page.render(fleet)]
-    assert "decrypted" in plain[0]
+
+    def pages():
+        return [spy_page.render(spy), spy_page.render(used), navy_page.render(fleet), air_page.render(fleet)]
+
+    plain = pages()
+    assert "FRA: fully decrypted" in plain[0] and "FRA: progress 6000 of" in plain[1]
     _fresh()
-    _sent((spy.save_text, "GER"), (fleet.save_text, "SOV"))
+    monkeypatch.setattr(readings, "TEXTS_KEPT", 3)
+    _sent((spy.save_text, "GER"), (used.save_text, "GER"), (fleet.save_text, "SOV"))
     read = []
     monkeypatch.setattr(AN, "read_picture", lambda text: read.append("sea") or {})
     monkeypatch.setattr(E, "picture_of", lambda *_args: read.append("spies"))
-    assert [spy_page.render(spy), navy_page.render(fleet), air_page.render(fleet)] == plain
+    assert pages() == plain
     assert read == []
 
 
