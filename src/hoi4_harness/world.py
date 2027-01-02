@@ -214,6 +214,14 @@ def _save_text(path) -> str:
     return sg.read_text(Path(path))
 
 
+def text_of_world(world, path) -> str:
+    """The text ``world`` was read from, which its characters hold; else the text of ``path``
+    now. #1591: the game writes its next save over the same file, so a reader that opened the
+    file again put the next save's facts beside this world and called them this save's."""
+    text = getattr(getattr(getattr(world, "full", None), "chars", None), "text", None)
+    return text if isinstance(text, str) and text else _save_text(path)
+
+
 def band(value: float | None, kind: str = "army") -> str:
     from . import intel as I
 
@@ -2900,7 +2908,7 @@ class WorldObserver:
             self._defenders = cache
         if tag in cache[1]:
             return cache[1][tag]
-        text = _save_text(path)
+        text = text_of_world(world, path)
         # The save keeps a guarantee only in the guarantor's block (FRA={ ... ROM={ guarantee={
         # first="FRA" second="ROM" } } }), never in the guaranteed country's.
         guarantors = sorted(set(re.findall(
@@ -2992,8 +3000,26 @@ class WorldObserver:
         changes = getattr(self, "faction_changes", None)
         if changes:
             lines.append("  Factions since the previous save: " + "; ".join(changes[:6]))
-        return (lines + self.intent_lines(state) + self.event_lines(state)
-                + self.state_modifier_lines(state, pic))
+        # #1591: one brief is of one save. Each of these looked for a newer save again, and a save
+        # that had landed since the picture was read was parsed there and then: up to three
+        # parses in one pass of the watch, of which the last alone was of use.
+        with self._one_save():
+            return (lines + self.intent_lines(state) + self.event_lines(state)
+                    + self.state_modifier_lines(state, pic))
+
+    @contextlib.contextmanager
+    def _one_save(self):
+        """This thread's readers take the picture held: no refresh, so no newer save (#1591)."""
+        look = getattr(self, "_look", None)
+        if look is None:                # a stand-in made without __init__: as it was
+            yield
+            return
+        was = getattr(look, "on", False)
+        look.on = True
+        try:
+            yield
+        finally:
+            look.on = was
 
     def state_modifier_lines(self, state: GameState, pic=None) -> list[str]:
         """Modifiers gained or lost on the country's own states and the states across its
@@ -3008,7 +3034,7 @@ class WorldObserver:
         from . import state_modifiers as SM
 
         try:
-            mods = SM.read(_save_text(path))
+            mods = SM.read(text_of_world(world, path))
         except (OSError, ValueError):
             return []
         watched = {sid for sid, s in world.states.items() if self.me in (s.owner, s.controller)}
@@ -3075,7 +3101,7 @@ class WorldObserver:
         from . import save_events as SE
 
         try:
-            text = _save_text(path)
+            text = text_of_world(world, path)
         except OSError:
             return []
         now = SE.fired(text)
@@ -3118,7 +3144,7 @@ class WorldObserver:
 
         lines: list[str] = []
         try:
-            text = _save_text(path)
+            text = text_of_world(world, path)
             version = AI.save_version(text)
             types = AI.load_types(version) if version else {}
             if types:
