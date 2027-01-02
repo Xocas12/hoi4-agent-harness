@@ -63,8 +63,9 @@ QUIET_KEEPS_UP = {"sections": 30.0, "pages": 60.0}
 #: A seat at war with nothing to plan for these many game days is on a quiet front.
 QUIET_DAYS = 10
 #: Running seconds without a newer save, page round or finished turn after which that figure is
-#: left out.
-STUCK_S = 300.0
+#: left out. Twice the longest gap between two saves read in U1459T (270 s): a slow seat is not a
+#: stuck one.
+STUCK_S = 600.0
 #: Seconds between a change and a further step down: a slower game shows in the figures only
 #: once the next save is read.
 DOWN_WAIT_S = 90.0

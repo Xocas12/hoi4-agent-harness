@@ -150,7 +150,7 @@ pictures count (over 45 game days, pages 90).
   played, so a slow PC is slowed less, or not at all. It goes up one step at a time after a minute
   in which every country kept up, and waits longer after a step that had to be taken back.
 - A country that is stopped, offline or has capitulated is not waited for, nor is a figure that has
-  not moved for 5 running minutes. The log says so.
+  not moved for 10 running minutes. The log says so.
 - A speed set with `hoi4-harness clock speed N`, or by an LLM's `game_clock`, is the new top speed.
   A speed changed in the game by somebody watching is left alone from then on, until
   `hoi4-harness clock speed N`.

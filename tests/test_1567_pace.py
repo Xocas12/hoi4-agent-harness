@@ -38,11 +38,14 @@ class Country:
 
     def __init__(self, world, tag, lag, busy=True):
         self.world, self.tag, self.lag, self.busy = world, tag, lag, busy
-        self.stuck = self.skip = None
+        self.stuck = self.skip = self.every = None
         world.countries.append(self)
 
     def read(self, now):
-        past = [h for t, h in self.world.history if t <= now - self.lag] or [self.world.history[0][1]]
+        seen = now - self.lag
+        if self.every:                                      # a save each ``every`` seconds
+            seen = seen // self.every * self.every
+        past = [h for t, h in self.world.history if t <= seen] or [self.world.history[0][1]]
         mark = past[-1]
         if self.stuck is not None:
             mark = self.stuck
@@ -98,6 +101,14 @@ def test_1567_a_war_the_llms_cannot_follow_is_slowed_to_speed_2_and_not_under_13
     said = w.said("game speed 5 to 2")
     assert said and "GER's sections are from a save" in said[0] and "203" in said[0]
     assert predicted(1, 0.24) < pacer.FLOOR < predicted(2, 0.24)
+
+
+def test_1567_with_the_measured_save_rhythm_a_war_stays_at_speed_2(tmp_path):
+    w = World(tmp_path)                                     # U1459T: a save read every 80 s, 40 s old
+    ger, _ = w.seat("GER", 40)
+    ger.every = 80
+    w.run(1800)
+    assert w.speeds[60:] == [2] * len(w.speeds[60:]) and w.changes() <= 3
 
 
 def test_1567_a_little_behind_is_slowed_a_little(tmp_path):
