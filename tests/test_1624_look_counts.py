@@ -2,13 +2,17 @@
 
 What a live run is judged on for its looks: no ``tool look`` over 10 s, no turn's looks cut at
 the cap, and the number of turns whose looks told the model that something could not be looked
-at. The script reads it from each seat's ``chat.out`` and ``timeline.jsonl``."""
+at. The script reads it from each seat's ``chat.out`` and ``timeline.jsonl``. #1630: it also
+says how long each seat's heavy jobs stood still for looks, which is what answering looks first
+costs the builds: read from the log's turns lines as heavy.py writes them."""
 
 from __future__ import annotations
 
 import importlib.util
 import json
 from pathlib import Path
+
+from hoi4_harness import heavy
 
 SCRIPT = Path(__file__).resolve().parents[1] / "scripts" / "look_counts.py"
 CUT = "the turn's looks are capped at 10 s and this one was not back"
@@ -90,6 +94,45 @@ def test_1624_a_seat_folder_or_a_play_folder_can_be_given_too(tmp_path, capsys):
     for folder in (root / "session", play):
         assert counts.main([str(folder), "--json"]) == 0
         assert [row["seat"] for row in json.loads(capsys.readouterr().out)] == ["GER", "SOV", "all"]
+
+
+def turns_line(tag: str, times: int, seconds: float, for_turns: float) -> str:
+    """A turns line of a responder's log, as heavy.py writes it."""
+    stood = {"times": times, "s": seconds, "of": {"": seconds - for_turns, heavy.FOR_A_TURN: for_turns}}
+    return f"responder {tag}: " + heavy.stats_line({**heavy.Turns._zero(), "taken": 3, "stood": stood})
+
+
+def test_1630_the_seconds_jobs_stood_still_for_looks_are_read_from_the_turns_lines(tmp_path, capsys):
+    counts = script()
+    play = tmp_path / "session" / "play-20270102-101500"
+    seat(play, "ger", [
+        turns_line("GER", 4, 2.5, 1.0),
+        "[ger] tool look: ok in 0.41 s (view=now id=206)",
+        turns_line("GER", 9, 6.1, 2.4),             # the last line of the responder's first start
+        turns_line("GER", 2, 0.8, 0.3),             # it started again: the figures begin anew
+        turns_line("GER", 5, 3.0, 1.1),
+    ], [])
+    seat(play, "sov", [
+        "[sov] tool look: ok in 1.00 s (view=now id=GER)",
+        "responder SOV: " + heavy.stats_line({**heavy.Turns._zero(), "taken": 3}),   # an older log
+    ], [])
+    assert counts.main([str(tmp_path), "--json"]) == 0
+    ger, sov, both = json.loads(capsys.readouterr().out)
+    assert (ger["jobs_stood_times"], ger["jobs_stood_s"], ger["jobs_stood_for_turns_s"]) == (14, 9.1, 3.5)
+    assert (sov["jobs_stood_times"], sov["jobs_stood_s"], sov["jobs_stood_for_turns_s"]) == (None,) * 3
+    assert (both["jobs_stood_times"], both["jobs_stood_s"], both["jobs_stood_for_turns_s"]) == (14, 9.1, 3.5)
+    assert ger["lines"] == 0, "a turns line is not a look that missed or was cut"
+    assert counts.main([str(tmp_path)]) == 0
+    assert capsys.readouterr().out.splitlines()[-1] == (
+        "jobs stood still for looks: GER 9.1 s in 14 stands (3.5 s for turns' looks); "
+        "all 9.1 s in 14 stands (3.5 s for turns' looks)")
+
+
+def test_1630_a_log_that_does_not_say_how_long_jobs_stood_still_is_not_read_as_no_time(tmp_path, capsys):
+    counts = script()
+    assert counts.main([str(run(tmp_path))]) == 0
+    assert capsys.readouterr().out.splitlines()[-1] == (
+        "jobs stood still for looks: these logs do not say (a run before the turns line said it)")
 
 
 def test_1624_a_folder_without_seats_is_an_error_and_not_a_table_of_zeros(tmp_path, capsys):
