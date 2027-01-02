@@ -1700,6 +1700,7 @@ class RaidRoute(_Route):
             why = self._why_not("incoming raids not read from the game: the command DLL is not in "
                                 "the game")
             return out, "; ".join(notes + ([why] if why else []))
+        posting = time.monotonic()
         try:
             ack = channel.post_wait(recipe, self.ack_s)
         except (cmdchannel.NotReady, OSError) as exc:
@@ -1709,6 +1710,7 @@ class RaidRoute(_Route):
             why = self._why_not("incoming raids not read from the game: "
                                 + (getattr(ack, "refused", None) or "no answer"))
             return out, "; ".join(notes + ([why] if why else []))
+        self.post_s = time.monotonic() - posting     # #1610: the post and its answer
         found = cmdchannel.raid_sweep_ack(ack.line)
         if found is None:
             why = self._why_not("incoming raids not read from the game: an answer the harness "
