@@ -39,10 +39,11 @@ class _Of:
     hooks.settle_texts lets go by); ``facts`` are the answers by (name, values), each with the
     objects it was read with."""
 
-    __slots__ = ("ident", "facts")
+    __slots__ = ("ident", "facts", "worker")
 
     def __init__(self, ident: int):
         self.ident = ident
+        self.worker = False         # the save worker's readings are among them
         self.facts: dict[tuple, tuple[tuple, object]] = {}
 
 
@@ -197,6 +198,14 @@ def _take(named: tuple, found: dict) -> None:
             of = _KEPT[at] = _Of(ident)
         for key, answer in found.items():
             of.facts.setdefault(key, ((), answer))
+        of.worker = True
+
+
+def from_worker(text: str) -> bool:
+    """Whether the save worker's readings of ``text`` are here (the log of an alert run)."""
+    with _LOCK:
+        of = _KEPT.get(mark(text)) if text else None
+    return of is not None and of.worker
 
 
 def texts_kept() -> int:

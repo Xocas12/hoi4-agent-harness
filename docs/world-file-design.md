@@ -684,7 +684,12 @@ measure; nothing here was timed beside a game.
   (`GameSight.alerts_read`); a log pass waits up to `ALERTS_WAIT_S` for its own. What the
   process holds of the save before goes when it has been compared. The `alerts of build` line
   names the parts: the wait behind earlier runs, the heavy turn, the CPU seconds, the slowest
-  detectors, and the readings kept and read. `HOI4_TREE_ALERTS=now` runs them in the build.
+  detectors, the readings kept and read, whether the save worker's were there, and how many
+  runs still wait. A new alert that wakes brings the tick on. INDEX.md says so while a save's
+  own alerts are still to come. The line cannot grow without end: with `ALERTS_BEHIND` runs
+  waiting a log pass waits for them, with twice as many the save pass does, a minute at the
+  most; a build whose alerts are a minute late is said in the log. `HOI4_TREE_ALERTS=now` runs
+  the detectors in the build, as before.
 * One save for every country, and looks first (#1572, `save_guard.py`, `heavy.py`,
   `world_public.py`). In the war run of 01-02 (nobody playing, 636 game days an hour) each
   country built its sections from about one save in four, 17 game days old at the median: a

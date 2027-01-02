@@ -3080,6 +3080,10 @@ CATCH_UP_SETTLE_S = 5.0
 MAP_REDRAW_SECONDS = 30.0
 #: The longest a log pass waits for the alerts of its build, which run on a thread of their own (#1642).
 ALERTS_WAIT_S = 5.0
+#: With this many builds' runs waiting a log pass waits up to ALERTS_ROOM_S for them, so it adds
+#: no more; with twice as many the save pass does too (each holds its save's text).
+ALERTS_BEHIND = 3
+ALERTS_ROOM_S = 60.0
 
 
 class GameSight:
@@ -3133,6 +3137,7 @@ class GameSight:
         #: #1642: the alerts no tick has read yet, by ident (``_alerts_out``, ``alerts_read``).
         self._alerts_unread: dict = {}
         self._alerts_lock = threading.Lock()
+        self.alerts_kick = None                 # Responder: brings its tick on
         #: ``fn(path)`` after each new save, once the tree is rebuilt from it (the responder's
         #: session.new_month, the factions file).
         self.save_listeners: list = []
@@ -3291,6 +3296,9 @@ class GameSight:
                 tree.on_new_save(path)
                 if getattr(tree, "alert_mode", "now") == "now":
                     self.tree_alerts = list(tree.alerts)
+                elif tree.alerts_behind()[0] >= 2 * ALERTS_BEHIND:
+                    with heavy.away():
+                        tree.alerts_done(ALERTS_ROOM_S)
                 self._maps_at = time.time()
             except Exception as exc:  # noqa: BLE001 - the chat stands without the tree
                 self.tree_error = f"{_where(exc)}"
@@ -3380,8 +3388,12 @@ class GameSight:
             for ident, old in self._alerts_unread.items():
                 if ident not in stand or old.severity > stand[ident].severity:
                     stand[ident] = old
+            told = {a.ident: a.severity for a in self.tree_alerts}
             self._alerts_unread = dict(stand)
             self.tree_alerts = list(stand.values())
+        if self.alerts_kick is not None and any(
+                a.severity >= 2 and a.severity > told.get(a.ident, 0) for a in stand.values()):
+            self.alerts_kick()                  # the tick reads them now, not a poll later
 
     def alerts_read(self, alerts: list) -> None:
         """The responder's tick has read ``alerts``: they stand no longer than their condition."""
@@ -3418,7 +3430,8 @@ class GameSight:
             if after:
                 # #1642: this pass's alerts are out with it, as a rule in well under a second;
                 # a longer run goes on without it and a later tick has them (_alerts_out)
-                tree.alerts_done(ALERTS_WAIT_S)
+                behind = tree.alerts_behind()[0] >= ALERTS_BEHIND
+                tree.alerts_done(ALERTS_ROOM_S if behind else ALERTS_WAIT_S)
         except Exception as exc:  # noqa: BLE001 - a failed pass leaves the last tree
             self.tree_error = f"{_where(exc)}"
         return list(self.tree_alerts)

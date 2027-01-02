@@ -309,6 +309,8 @@ class Sources:
     log_date_any: str = ""
     #: alerts.Alert of this build (alerts.run over the PageContexts), most severe first.
     alerts: list = field(default_factory=list)
+    #: The detectors have not compared this build's save yet (#1642): ``alerts`` are older ones.
+    alerts_pending: bool = False
     #: False when no person plays: ``player`` is then another LLM-run country (#321).
     person: bool = True
     #: ``name`` answers kept for this build: (the public world, the names, {tag: name}).
@@ -2260,6 +2262,10 @@ class AlertRun:
     #: readings of a save answered from what was kept, and read from its text (readings.COUNTS)
     kept: int = 0
     read: int = 0
+    #: whether the save worker's readings were there for this build's save
+    worker: bool = False
+    #: the builds whose runs still waited when this one was over
+    waiting: int = 0
 
     def parts(self) -> str:
         """Where the seconds went, for the log; '' for a run that did not say."""
@@ -2267,7 +2273,8 @@ class AlertRun:
             return ""
         names = ", ".join(f"{name} {wall:.1f}/{cpu:.1f}" for name, wall, cpu in self.slowest)
         return (f"; behind earlier runs {self.queued_s:.1f} s, CPU {self.cpu_s:.1f} s, slowest "
-                f"(wall/CPU) {names}; readings {self.kept} kept, {self.read} read")
+                f"(wall/CPU) {names}; readings {self.kept} kept, {self.read} read, the save worker's "
+                f"{'there' if self.worker else 'not there'}; {self.waiting} more runs waiting")
 
 
 @dataclass
@@ -2279,6 +2286,7 @@ class _AlertJob:
     #: the tree's count of campaigns and reloads at the build: a run of an earlier one is dropped
     epoch: int
     at: float
+    save: tuple | None = None
     report: Report | None = None
     #: set once the context holds what it reads of its save (WorldFile._pin)
     ready: threading.Event = field(default_factory=threading.Event)
@@ -2401,6 +2409,8 @@ class WorldFile:
         self._alerts_done = threading.Event()       # set while none is, and alerts_idle was told
         self._alerts_done.set()
         self._alert_thread: threading.Thread | None = None
+        self._alert_now: _AlertJob | None = None    # the run under way
+        self._compared: tuple | None = None         # the newest save whose run is over
         self._epoch = 0
         self._page_next: tuple | None = None        # the newest build's pages, not queued yet
         self._names: dict[str, str] | None = None
@@ -2828,6 +2838,8 @@ class WorldFile:
             # #1632: until this build's detectors have run, its INDEX keeps the alerts of the
             # last run, each with its own date: no alert is out of a reader's sight meanwhile
             src.alerts = list(self.alerts)
+            # #1642: and says so where a save's own alerts are still to come
+            src.alerts_pending = self.alert_mode == "after" and self._save_key != self._compared
             state = self._state
             first = state["generation"] == 0
             texts = {sec.path: sec.text() for sec in built}
@@ -2936,7 +2948,7 @@ class WorldFile:
 
     def _alert_job(self, ctx, src: Sources, base) -> _AlertJob:
         """Under the lock, as the build is written: its run of the detectors, last in the line."""
-        job = _AlertJob(ctx, src, self._epoch, time.time())
+        job = _AlertJob(ctx, src, self._epoch, time.time(), save=self._save_key)
         self._alert_busy = True
         self._alerts_done.clear()
         self._alert_jobs.append(job)
@@ -2963,6 +2975,13 @@ class WorldFile:
         """Whether a build's detectors are still to run or running."""
         return self._alert_busy
 
+    def alerts_behind(self) -> tuple[int, float]:
+        """How many builds' runs are waiting or under way, and the seconds since the oldest of
+        those builds was written."""
+        with self._lock:
+            jobs = ([self._alert_now] if self._alert_now is not None else []) + list(self._alert_jobs)
+        return len(jobs), time.time() - jobs[0].at if jobs else 0.0
+
     def alerts_done(self, wait: float = 0.0) -> bool:
         """Whether every build's detectors have run, waited for at most ``wait`` seconds."""
         return self._alerts_done.wait(wait)
@@ -2975,6 +2994,7 @@ class WorldFile:
                 if self._stop.is_set():
                     self._alert_jobs.clear()
                 job = self._alert_jobs.popleft() if self._alert_jobs else None
+                self._alert_now = job
                 if job is None:
                     self._alert_busy, self._alert_thread = False, None
             if job is None:
@@ -3012,24 +3032,28 @@ class WorldFile:
             found = A.run(self._prev_ctx, job.ctx, between=lambda: _handed_on(took),
                           took=lambda *row: each.append(row))
         with self._lock:
-            if job.epoch != self._epoch:
+            if job.epoch != self._epoch or self._stop.is_set():
                 return
             self.alerts = _with_late(found, self._late_alerts)
             self._late_alerts = found if self._alert_jobs else []
-            self._prev_ctx = job.ctx
-            last = self._last
-            if last is not None and last[0].alerts != self.alerts:
-                last[0].alerts = list(self.alerts)
-                self._write_index()
-                if self.last is not None:
-                    self.last.index_chars = len(self._texts[INDEX])
+            self._prev_ctx, self._compared = job.ctx, job.save
+            waiting, last = len(self._alert_jobs), self._last
+            pending = self._save_key != self._compared
+            if last is not None and (last[0].alerts, last[0].alerts_pending) != (self.alerts, pending):
+                last[0].alerts, last[0].alerts_pending = list(self.alerts), pending
+                try:
+                    self._write_index()
+                    if self.last is not None:
+                        self.last.index_chars = len(self._texts[INDEX])
+                except OSError as exc:              # the next build writes it; the alerts go out
+                    self.error = f"alerts: {type(exc).__name__}: {exc}"
             pages, self._page_next = self._page_next, None
         now = time.time()
         self.alert_runs.append(AlertRun(
             job.report.generation, job.src.date, job.src.save_date, sum(job.report.seconds.values()),
             now - job.at, took.get("heavy turn", 0.0), began - job.at, sum(row[2] for row in each),
             tuple(sorted(each, key=lambda row: -row[1])[:3]), readings.COUNTS["kept"] - before["kept"],
-            readings.COUNTS["read"] - before["read"]))
+            readings.COUNTS["read"] - before["read"], readings.from_worker(job.ctx.save_text), waiting))
         self._say(self.alerts_out, list(self.alerts))
         if pages is not None and self.pages == "after":
             self._queue_pages(*pages)
@@ -3296,8 +3320,12 @@ class WorldFile:
             lines += [""] + war
         found = [a.line() for a in getattr(src, "alerts", []) or [] if a.kind != "intel_problem"]
         found += [a for a in alerts(src) if a not in found]
-        if found or src.notes:
+        pending = getattr(src, "alerts_pending", False)
+        if found or src.notes or pending:
             lines += ["", "## Alerts"] + [f"- {a}" for a in found[:12]]
+            if pending:
+                lines.append(f"- (what is new in the save of {src.save_date} is still being compared: "
+                             "its alerts come in a moment)")
             lines += [f"- (reader problem) {note}" for note in src.notes[:4]]
         since = cursor.get("n", 0)
         new = [e for e in state["changes"] if e["n"] > since]
