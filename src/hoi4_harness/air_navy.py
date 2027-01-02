@@ -500,6 +500,7 @@ def picture(text: str) -> dict:
 
         # #1591: the save worker's, when it has read this save for the detectors
         data, contacts = readings.sent(text, "air_navy.picture") or (read_picture(text), {})
+        contacts = dict(contacts)               # contacts_of adds to it: the one sent stays as it is
         while len(_PICTURE) >= PICTURES_KEPT:
             hooks.drop_oldest(_PICTURE)
 
