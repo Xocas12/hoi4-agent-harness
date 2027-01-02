@@ -29,7 +29,8 @@ INTERCEPT = {"name": "wing_order", "arguments": {"action": "mission", "wing": 28
                                                  "mission": "interception"}}
 UNDONE = ("The game's air AI changed it back: wing(s) [28] on interception (the save shows mission "
           "air superiority over region 7 at base 4). It was posted again "
-          "(undo 1 of 3) and stands, so giving it again yourself changes nothing")
+          "(undo 1 of 3); the next save shows whether it holds, and giving it again yourself "
+          "changes nothing")
 
 
 class Game:
@@ -218,13 +219,13 @@ def test_1459_while_the_llm_is_offline_its_units_are_the_games_ais_and_then_its_
     # the pass after it: what the AI changed is given again at once and is not counted an undo
     lines = r.keep()
     assert lines == ["The game's AI while you were offline changed it back: wing(s) [28] on "
-                     "interception. It was posted again and stands, so giving it again yourself "
-                     "changes nothing"]
+                     "interception. It was posted again; the next save shows whether it holds, and "
+                     "giving it again yourself changes nothing"]
     assert len(game.commands()) == posted + 1
     assert r.book.claims[("wing", 28, "mission")].undone == 0
     assert r.book.text() == ["wing(s) [28] on interception: undone by the game's AI while you were "
-                             "offline, posted again; it stands, so giving it again yourself "
-                             "changes nothing"]
+                             "offline, posted again; the next save shows whether it holds, and "
+                             "giving it again yourself changes nothing"]
 
 
 def test_1459_the_responder_tells_the_route_when_the_llm_goes_offline_and_comes_back(monkeypatch):
@@ -271,8 +272,8 @@ def test_1459_the_llm_is_told_in_plain_words_when_the_ai_undoes_an_order():
     posted = len(game.commands())
     assert r.keep() == [UNDONE] and len(game.commands()) == posted + 1
     assert r.book.text() == ["wing(s) [28] on interception: undone by the game's air AI 1 "
-                             "time(s), posted again; it stands, so giving it again yourself "
-                             "changes nothing"]
+                             "time(s), posted again; the next save shows whether it holds, and "
+                             "giving it again yourself changes nothing"]
     assert r.take_news() == [UNDONE] and r.take_news() == []
 
 
