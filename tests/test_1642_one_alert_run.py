@@ -274,6 +274,8 @@ def test_1642_an_urgent_alert_found_between_two_ticks_brings_the_tick_on_and_wak
     assert r.kick.is_set()
     assert [a.text for a in r.tick()["woke"]] == ["Own divisions cut off"]
     assert r.tick()["woke"] == [] and not r.kick.is_set()
+    GameSight._alerts_out(sight, [])
+    assert sight.tree_alerts == []                  # read by that tick: it stands no longer
     GameSight._alerts_out(sight, [_say("a note", severity=A.NOTE)])
     assert not r.kick.is_set()                      # nothing to wake for
 
