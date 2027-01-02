@@ -580,6 +580,65 @@ measure; nothing here was timed beside a game.
   while one is on its way wait for the next, in the order they came, and the end of the pass
   brings the tick on at once, so the alerts it found are not a poll late. A prompt built in
   the tick's own thread waits for the pass that has that tick's lines, within the same 3 s.
+* Heavy work takes turns (#1553, `heavy.py`). Reading a save, a build's sections and pages,
+  the detectors and a route's read of a save are computed by one thread of a responder at a
+  time. Two threads that compute at once do not go faster under the interpreter's lock, and a
+  build lets go of that lock at every small file operation and then stands in line behind
+  every thread that computes: beside three threads reading saves without pause, a build that
+  takes 10 s alone was not done after 75 s. A job asks for the turn (`heavy.turn`); a read
+  for an order goes to the front of the line; a long job hands the turn on between its parts
+  (`heavy.pause`) once it has had it for a second, and at once when a read for an order
+  waits. Nobody waits for ever: after 20 s (2 s for an order's read) a job goes on without
+  the turn, a holder that has had it for 60 s or whose thread is gone loses it, and the log
+  says each of these and, once a minute, the counts. Chat, a stop, the orders and a hold's
+  begin and end take no turn. `HOI4_HEAVY_TURNS=0` turns it off. Measured with a save of
+  1942-04-17, sections / all pages, in a 75 s window (tests/test_1553_heavy_turns.py has the
+  rules, these are one PC's seconds):
+
+  | beside the build | without turns | with turns |
+  |---|---|---|
+  | nothing (one process, quiet PC) | 5.5 / 9.9 s | 5.4 / 9.9 s |
+  | 3 threads computing without pause | not done in 75 s | 7.1 / 14.6 s |
+  | 6 such threads | not done in 75 s | 8.9 / 19.7 s |
+  | three processes at once, nothing else in them (PC about 45% busy with other work) | 15.7 / 29.5 s | 12.3 / 22.9 s |
+  | three processes, 3 such threads in each (same PC load) | not done in 75 s | 17.1 / 37.4 s |
+  | three processes, 3 threads each doing 0.5 s of work every 2.5 s (same PC load) | 17.4 / 38.8 s | 12.8 / 25.6 s |
+
+  Turns order only the jobs that take one: a thread that computes without a turn still
+  stands in the build's way as before.
+* A save is decoded once per process, and no reader holds it against the game (#1553,
+  #1554). Every reader of a whole save in a responder takes the process's one text of it
+  (`savegame.opened_text`, `loose_text`: the same characters `Path.read_text` and the tools'
+  own decode gave, tests/test_1553_shared_decode.py and, on real saves,
+  tests/test_1553_real_saves.py), where each route, tool and detector decoded the 80 MB file
+  again. Every read and copy of a save goes through a handle that lets the game rename its
+  new autosave over the file (`shared_read`), so a harness read can no longer make the
+  game's own save fail with errno 13 (tests/test_1554_shared_save_reads.py searches the
+  package for a plain open of a save).
+* Saves keep their distance (#1557, `save_guard.py`). With nobody playing, every save the
+  harness asks for stops the game while it is written, about 8 s: 68 of them in the 30
+  minutes of the war run's repeat, 36 of those for the two reads around each wing or fleet
+  order. Now a save that nothing waits for urgently (an order's read-back, the standing
+  orders' check) is asked for no sooner than `HOI4_SAVE_EVERY_S` (60 s; 0 turns sharing and
+  spacing off) after the last save, whoever asked for that one and also when the game wrote
+  it by itself, and never while a hold has the game paused; it waits without a lock, and one
+  save serves every country that waits. An order does not wait: it is placed by the newest
+  save when that one was asked for after the route's last order that changes what a later
+  order reads (a deploy, a split, a rebase, a disband, a fleet's area, base or move) and no
+  longer ago than the gap and 30 s, with the LLM's own mission, region and period orders put
+  over what the save shows (`airnavy_cmd.as_ordered`), so the orders of one answer are placed
+  by one save; in any other case a save is asked for at once. An order refused as such an
+  older save placed it is placed once more by a save asked for at once, and the answer says
+  so. The unit is claimed and on the AI filter's list from the post; the save after a deploy
+  or a split is asked for at once, since only a save has the new wing's number. Every other
+  order is read back by the standing pass (`standing-<TAG>`) from the next save asked for
+  after it: the answer says that it waits for that save, and the LLM is told again only when
+  the save does not show the order. A standing order is judged, and given again, only by a
+  save asked for after its own last post (`Claim.after`). Every save asked for and every
+  request served by another's is in the log with its purpose (`save asked for: GER's read
+  before a wing order (at once; ...)`, `save shared: ...`). Replaying the run's 68 requests
+  under these rules gives 36 saves at 60 s and 43 at 20 s (an estimate: it takes the orders
+  of one answer as posted within seconds, which is what the change is for).
 * The lines say where the time went. The build line ends with the seconds of each part (`log`,
   `own save`, `public read`, `public save`, `render`, `write`) and the log passes since the
   last line: how many, their seconds, the ticks whose pass was held back, the passes asked

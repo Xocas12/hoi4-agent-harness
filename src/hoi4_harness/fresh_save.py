@@ -308,4 +308,5 @@ class FreshSave:
 
         return save_guard.guarded(lambda: self.post(), autosave=self.autosave, person=self.person,
                                   keep=self.keep, wait_s=self.wait_s, clock=self._clock,
-                                  sleep=self._sleep)
+                                  sleep=self._sleep,
+                                  why=f"{self.tag or 'a responder'}'s fresh save before a decision")

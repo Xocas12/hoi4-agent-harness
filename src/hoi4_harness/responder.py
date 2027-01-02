@@ -2104,7 +2104,12 @@ class Responder:
         from . import airnavy_cmd
 
         route = airnavy_cmd.BOOKS.get(self.tag.upper())
-        if route is None or not getattr(getattr(route, "book", None), "claims", None):
+        if route is None:
+            return None
+        # #1557: an order waiting for its read-back and a deploy waiting for its wing (#1503)
+        # bring the pass on too, not only a claim
+        wants = getattr(route, "wants_pass", None)
+        if not (wants() if callable(wants) else getattr(getattr(route, "book", None), "claims", None)):
             return None
         last = getattr(self, "_standing_thread", None)
         if last is not None and last.is_alive():

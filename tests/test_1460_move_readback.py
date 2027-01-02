@@ -47,20 +47,24 @@ def test_1460_a_move_is_not_a_standing_order():
     assert book.claims == {}
 
 
-def _route(saves):
-    r = deskcmd.AirNavyRoute.__new__(deskcmd.AirNavyRoute)
-    r.tag = "GER"
-    it = iter(saves)
-    r._save = lambda channel: next(it)                  # noqa: SLF001
-    return r
-
-
 def test_1460_after_a_move_the_route_says_what_the_next_save_shows(monkeypatch):
+    from test_1084_airnavy_route import route
+
     shown = {"ok": world(path=(2333, 2382)), "no": world(path=(2256,))}
     monkeypatch.setattr(anc, "world", lambda text, tag: shown[text])
-    assert _route(["ok"])._after(None, plan()) == "the next save shows it"     # noqa: SLF001
-    said = _route(["no"])._after(None, plan())                                # noqa: SLF001
-    assert said == "the next save shows no route to province 2382 yet for 1 of 1"
+    # #1557: the answer does not wait for the save; the standing pass reads the move back from
+    # the next one, and the LLM is told again only when that save does not show the route
+    told = {}
+    for text in shown:
+        r, _ch = route([text], [])
+        assert r._after(None, plan(), "fleet_order").startswith(               # noqa: SLF001
+            "it is read back from the next save, and you are told if that save does not show it")
+        (line,) = r.keep()
+        assert line.startswith(f"fleet_order {plan().what}: the save of an unknown date ")
+        told[text] = (line.split("unknown date ")[1], r.take_news())
+    assert told["ok"] == ("shows it", [])
+    assert told["no"][0] == "shows no route to province 2382 yet for 1 of 1"
+    assert len(told["no"][1]) == 1 and told["no"][1][0].endswith(told["no"][0])
 
 
 def test_1460_a_refused_move_lists_the_causes_and_does_not_guess_one():

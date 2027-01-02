@@ -3,11 +3,12 @@ command DLL's layouts of #1058 (docs/air-navy-commands.md).
 
 Two orders: ``wing_order`` (mission, region, rebase, cancel_rebase, period, aggressiveness,
 split, disband, release) and ``fleet_order`` (mission, add_region, remove_region, set_regions,
-engagement, repair, home_base, move, release). Each reads a save asked for now and is refused
-there, with the reason, when the screen would not offer it (a wing or task force that is not
-yours, a mission the plane cannot fly, a land region for a sea mission, an unknown base); the
-engine's own check decides the rest. After a post the route asks for another save and says what
-it shows.
+engagement, repair, home_base, move, release). Each is placed by a save (the newest one when
+that is new enough, else one asked for at once, #1557) and is refused there, with the reason,
+when the screen would not offer it (a wing or task force that is not yours, a mission the plane
+cannot fly, a land region for a sea mission, an unknown base); the engine's own check decides
+the rest. After a post the unit is claimed, and the standing pass reads the order back from the
+next save: the LLM is told when that save does not show it.
 
 The game's AI runs the LLM's country, and its air and navy planners re-plan every few days
 (NAI DAYS_BETWEEN_AIR_PRIORITIES_UPDATE = 4, AI_OBJECTIVE_DEFAULT_TARGET_RECALC_DAYS = 5). Two
@@ -29,7 +30,7 @@ from __future__ import annotations
 
 import re
 import threading
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 from . import air_navy as an
 from . import hooks
@@ -978,6 +979,49 @@ def in_force(w: World, plan: Plan, ident: int) -> bool:
     return True
 
 
+# --- several orders by one save (#1557) ----------------------------------------------------------
+
+#: The commands that leave a save good enough to place the next order by: what they change is
+#: either carried by the claim they make (a wing's mission, region and period, which a later
+#: order's own checks read, :func:`as_ordered`) or read by no later order (a wing's
+#: aggressiveness, a task force's mission, engagement rule and repair mode). After any other
+#: command (a deploy, a split, a rebase or its cancel, a disband, a fleet's area, home base or
+#: move) the next order is placed by a save asked for after it.
+CARRIED = ("CStratAirSetMissionCommand", "CStratAirEnableMissionCommand", "CStratAirDayNightCommand",
+           "CStratAirChangeAggressivnessCommand", "CNavalMissionSetTypeCommand",
+           "CSetNavyEngagementCommand", "CNavyRepairModeCommand")
+
+
+def carried(plan: Plan) -> bool:
+    """Whether a save asked for before ``plan`` was posted still places the next order."""
+    return plan.command in CARRIED
+
+
+def as_ordered(w: World, book: Standing) -> World:
+    """``w`` with the LLM's standing orders put over what the save shows of a wing's mission,
+    region and period. The orders of one answer are placed by one save, which is older than the
+    first of them: the second reads the wing as the first left it. (A claim the game's AI moved
+    back reads as claimed too: the standing pass posts it again, and it is what the LLM wants
+    to hold.) A copy when anything differs; ``w`` itself is never changed."""
+    with book.lock:
+        claims = [c for c in book.claims.values()
+                  if c.kind == "wing" and c.check[0] in ("mission", "region", "period")]
+    wings = None
+    for c in claims:
+        x = (wings or w.wings).get(c.id)
+        if x is None:
+            continue
+        key, want = c.check
+        if key == "mission":
+            if x.mission & int(want):
+                continue
+        elif getattr(x, key) == want:
+            continue
+        wings = dict(w.wings) if wings is None else wings
+        wings[c.id] = replace(x, **{key: int(want)})
+    return w if wings is None else replace(w, wings=wings)
+
+
 # --- standing orders ----------------------------------------------------------------------------
 
 @dataclass
@@ -992,6 +1036,9 @@ class Claim:
     undone: int = 0
     held: bool | None = None
     by: str = ""
+    #: #1557: the moment after its last post (whatever the route marks it with, a
+    #: save_guard.Need): a save asked for before it says nothing of this claim. None: not known
+    after: object = None
 
 
 def undone_by(w: World, c: Claim, together: int) -> str:
@@ -1027,12 +1074,15 @@ class Standing:
         #: AI rebased a wing the LLM had deployed and gave it a mission within 11 days)
         self.deploys: list[dict] = []
 
-    def _hold(self, ident: int, what: str, hour: int | None) -> None:
+    def _hold(self, ident: int, what: str, hour: int | None, mark: object = None) -> None:
         """A wing kept as it is: the AI filter holds it (held_units), nothing is posted again."""
         self.claims[("wing", ident, "held")] = Claim("wing", ident, "", {}, ("held", None), what,
-                                                     hour, held=True)
+                                                     hour, held=True, after=mark)
 
-    def claim(self, plan: Plan, hour: int | None, world: World | None = None) -> None:
+    def claim(self, plan: Plan, hour: int | None, world: World | None = None,
+              mark: object = None) -> None:
+        """Take ``plan``, just posted, into the book. ``hour``: the hour of the save it was
+        placed by. ``mark``: the moment after its post (:attr:`Claim.after`)."""
         with self.lock:
             if plan.release or plan.command == "CDeleteAirWingCommand":
                 # a release, or a wing the LLM disbands: its claims end (a split's hold too)
@@ -1046,7 +1096,7 @@ class Standing:
                 planes, base = plan.check[1]
                 parent = plan.ids[0]
                 self._hold(parent, f"wing {parent} kept as split (the AI may not merge it back)",
-                           hour)
+                           hour, mark)
                 self.splits.append({"parent": parent, "planes": planes, "base": base,
                                     "before": set(world.wings) if world is not None else None,
                                     "hour": hour})
@@ -1062,7 +1112,7 @@ class Standing:
             if plan.check is not None and plan.check[0] == "held":
                 for ident in plan.ids:
                     self._hold(ident, f"wing {ident} kept at base {plan.check[1]} after its rebase "
-                                      "was cancelled (the AI may not send it elsewhere)", hour)
+                                      "was cancelled (the AI may not send it elsewhere)", hour, mark)
                 return
             if plan.check is None or not plan.kind or plan.check[0] in ("base", "moving_to"):
                 return                          # a rebase is a transfer under way, not a standing state
@@ -1076,7 +1126,7 @@ class Standing:
                 old = self.claims.get(key)
                 self.claims[key] = Claim(plan.kind, ident, plan.command, values, plan.check,
                                          plan.what, hour, undone=old.undone if old and
-                                         old.check == plan.check else 0)
+                                         old.check == plan.check else 0, after=mark)
 
     #: hours after which a split whose new wing no save shows is given up
     SPLIT_WAIT_HOURS = 48
@@ -1204,10 +1254,33 @@ class Standing:
                     return False
         return True
 
-    def review(self, w: World, forgive: bool = False) -> list[Claim]:
+    def posted(self, kind: str, ids: list[int], key: str, mark: object) -> None:
+        """The standing orders of ``ids`` for the field ``key`` were posted again just before
+        ``mark`` (a region order sets each wing's mission again)."""
+        with self.lock:
+            for ident in ids:
+                c = self.claims.get((kind, ident, key))
+                if c is not None:
+                    c.after = mark
+
+    def posted_after(self, plan: Plan) -> list:
+        """The moment after the last post of each standing order ``plan`` repeats
+        (:attr:`Claim.after`; None for one that has none)."""
+        with self.lock:
+            return [getattr(self.claims.get((plan.kind, i, plan.check[0])), "after", None)
+                    for i in plan.ids]
+
+    def review(self, w: World, forgive: bool = False, served=None) -> list[Claim]:
         """The claims to post again now (their undo counted); drops the ones that do not hold.
         ``forgive``: the first pass after the LLM was offline (#1459). Its units were the game's
-        AI's meanwhile, so what the AI changed is given again at once and not counted."""
+        AI's meanwhile, so what the AI changed is given again at once and not counted.
+        ``served(claim)``: whether the save ``w`` was read from was asked for after that claim's
+        last post (#1557). A claim it was not is left as it is: that save cannot show it yet,
+        and reading it as undone would post it again and tell the LLM of an undo that never
+        was. None: every claim is judged."""
+        def judged(c: Claim) -> bool:
+            return served is None or bool(served(c))
+
         due: list[Claim] = []
         with self.lock:
             self._resolve_splits(w)
@@ -1217,9 +1290,11 @@ class Standing:
                                   "; its mission and region are yours to give")
             moved: dict[tuple[str, int], int] = {}
             for c in self.claims.values():
-                if shows(w, c.kind, c.id, c.check) is False:
+                if judged(c) and shows(w, c.kind, c.id, c.check) is False:
                     moved[(c.kind, c.id)] = moved.get((c.kind, c.id), 0) + 1
             for key, c in list(self.claims.items()):
+                if not judged(c):
+                    continue                    # posted after this save was asked for: the next
                 got = shows(w, c.kind, c.id, c.check)
                 if got is None:
                     del self.claims[key]

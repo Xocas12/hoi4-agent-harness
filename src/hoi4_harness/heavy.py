@@ -7,7 +7,9 @@ gained by running them at once, and one of them loses badly. A tree build reads 
 many small files. Each such call lets go of the interpreter, and to get it back the build
 stands in line behind every thread that is computing. Threads that only compute keep their
 place; the build gives its place up hundreds of times. Measured offline on a save of the war
-run's repeat: a build takes 6.5 s alone and 43.4 s beside three computing threads.
+run's repeat (docs/world-file-design.md, section 8, has the table): a build's sections and
+pages take 5.5 and 9.9 s alone; beside three threads that compute without pause the build was
+not done after 75 s, and with turns it takes 7.1 and 14.6 s.
 
 So heavy work takes turns. ``with heavy.turn("the tree's log pass"):`` goes around work that
 computes for a second or more. One thread of the process has the turn. The others that ask

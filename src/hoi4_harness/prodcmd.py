@@ -240,7 +240,8 @@ class ProductionRoute:
 
         # one path for every harness save: a person's own autosave is put back (#1090)
         saved = save_guard.guarded(lambda: self._post(channel, SAVE, flag=1), autosave=self.autosave,
-                                   wait_s=self.save_wait_s, clock=self._clock, sleep=self._sleep)
+                                   wait_s=self.save_wait_s, clock=self._clock, sleep=self._sleep,
+                                   why=f"{self.tag}'s read of the production lines")
         if saved.ack is None or not saved.ack.posted:
             raise NotNow(saved.why or "the game did not take the save request", later=True)
         if saved.path is None:

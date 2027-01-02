@@ -442,7 +442,8 @@ class Clock:
         from . import save_guard
 
         # one path for every harness save: a person's own autosave is put back (#1090)
-        ack = save_guard.guarded(lambda: self._post(SAVE_COMMAND, flag=1), wait=False).ack
+        ack = save_guard.guarded(lambda: self._post(SAVE_COMMAND, flag=1), wait=False,
+                                 why="the clock's save").ack
         if ack is None or not ack.posted:
             raise ClockRefused("the game did not take the save request")
 
@@ -538,8 +539,8 @@ _HOLDS_LOCK = threading.Lock()
 
 def holding_here() -> bool:
     """Whether a hold of this process holds the game clock now: from its ``begin`` to its ``end``,
-    its orders going out included. What it asks the game for meanwhile is never made to wait
-    its turn (save_guard, #1455): the game is waiting for it."""
+    its orders going out included. A save that can wait is not asked for meanwhile (save_guard,
+    #1557): the game is stopped for the decision, and a save would stop it for longer."""
     with _HOLDS_LOCK:
         holds = list(_HOLDS)
     return any(hold.holding for hold in holds)
