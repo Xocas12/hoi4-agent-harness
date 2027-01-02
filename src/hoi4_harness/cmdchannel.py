@@ -942,7 +942,9 @@ def call_hold_ack(line: str) -> dict | None:
 
 
 #: The AI filter's operations (#1275) and how many handles one list message carries.
-AF_INSTALL, AF_LIST, AF_RELEASE, AF_REQUESTS, AF_DIRECT = 1, 2, 3, 4, 5
+AF_INSTALL, AF_LIST, AF_RELEASE, AF_REQUESTS, AF_DIRECT, AF_LOG = 1, 2, 3, 4, 5, 6
+#: #1625: the most AI command lines the DLL writes a minute (the rest are counted)
+AF_LOG_CAP = 600
 AF_PER_CHUNK, AF_MAX = 15, 512
 _AF_UNITS = {"array": 0, "one": 1, "country": 3}
 #: A class's flag (#1490): its command is one plain list of units and a setting for all of them,
@@ -989,6 +991,49 @@ def ai_filter_install(*, layouts: dict | None = None, allow_static: bool = False
             blob += sig
         out.append(Recipe(0, 0x28, tuple(args), blob, FLAG_AI_FILTER, name="ai filter install"))
     return out
+
+
+def _af_naval(name: str) -> bool:
+    return not name.startswith(("CStratAir", "CDeleteAirWing", "CDeployAirWing"))
+
+
+def ai_filter_log(cap: int = AF_LOG_CAP, *, classes=None, layouts: dict | None = None,
+                  allow_static: bool = False) -> list[Recipe]:
+    """#1625: the recipes that have the DLL log each AI command of ``classes`` (default: the naval
+    ones) that reaches the filter: its class, what it names and whether it was passed, dropped or
+    cut, at most ``cap`` lines a minute (0: off). Sent after the install: the DLL refuses a class it
+    has not installed. Ten classes a message."""
+    f = _ai_filter_layout(layouts, allow_static)
+    names = list(classes) if classes is not None else [n for n in f["classes"] if _af_naval(n)]
+    vts = [int(f["classes"][n]["vtable_rva"], 16) for n in names]
+    return [Recipe(0, 0x28, (AF_LOG, int(cap), *vts[at:at + 10]), b"", FLAG_AI_FILTER,
+                   name="ai filter log") for at in range(0, len(vts), 10)]
+
+
+def ai_command_line(line: str, layouts: dict | None = None) -> dict | None:
+    """#1625: a DLL line ``LLMB|v5|dll|aicmd|vt=..|verdict=..|n=..|units=..|at28=..|ms=..`` as
+    ``{"class", "verdict", "n", "units": [(type, id)], "at28": (type, id), "ms"}``; a minute's
+    summary ``aicmd|left_out=..|lost=..`` as ``{"left_out", "lost", "cap"}``; else None."""
+    if "|aicmd|" not in line:
+        return None
+    kv = dict(p.split("=", 1) for p in line.strip().split("|") if "=" in p)
+    try:
+        if "left_out" in kv:
+            return {k: int(kv[k]) for k in ("left_out", "lost", "cap")}
+
+        def pair(x: str) -> tuple[int, int]:
+            a, b = x.split(":")
+            return int(a), int(b)
+
+        vt = int(kv["vt"], 16)
+        lay = layouts if layouts is not None else load_layouts()
+        name = next((n for n, k in (lay.get("ai_filter") or {}).get("classes", {}).items()
+                     if int(k["vtable_rva"], 16) == vt), f"vtable 0x{vt:x}")
+        units = [pair(u) for u in kv.get("units", "").split(",") if u and u != "..."]
+        return {"class": name, "verdict": kv["verdict"], "n": int(kv["n"]), "units": units,
+                "at28": pair(kv["at28"]), "ms": int(kv["ms"])}
+    except (KeyError, ValueError):
+        return None
 
 
 def ai_filter_direct(*, layouts: dict | None = None, allow_static: bool = False) -> list[Recipe]:

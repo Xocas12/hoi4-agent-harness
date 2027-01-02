@@ -159,7 +159,7 @@ def test_1395_an_llm_that_answers_nothing_leaves_the_request_to_the_ai_in_time(r
 
 
 #: what the DLL writes for a person reading its log, and nothing acts on
-FOR_THE_EYE = {"note", "present"}
+FOR_THE_EYE = {"note", "present", "aicmd"}   # aicmd: #1625, read by cmdchannel.ai_command_line
 
 
 def test_1395_every_kind_of_line_the_dll_writes_is_read():

@@ -1520,6 +1520,9 @@ def _save_turn(args, tag: str, sight, say, at_once: bool = False) -> None:
             from . import save_worker
 
             save_worker.share(pid_files[0].parent)
+        from .adapters import savegame
+
+        savegame.keep_several(lambda line: say(f"{tag} {line}"))    # #1592: it has the memory too
         return
     watch.turn = save_turn.Turn(pid_files[0].parent / save_turn.FILE, tag, log=say)
     watch.give_early = bool(at_once)        # #1572, nobody plays: on after the parses

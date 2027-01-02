@@ -61,6 +61,16 @@ DEFAULT_MAX = 3
 
 def free_mb() -> int | None:
     """Physical memory that is free now, in MB; None where the system does not say."""
+    return _free("ullAvailPhys", "MemAvailable:")
+
+
+def free_commit_mb() -> int | None:
+    """Memory the processes may still ask the system for (physical and page file), in MB; None
+    where the system does not say. With nothing left every program's next request fails."""
+    return _free("ullAvailPageFile", "MemAvailable:")
+
+
+def _free(field: str, line_of: str) -> int | None:
     try:
         if os.name == "nt":
             import ctypes
@@ -79,9 +89,9 @@ def free_mb() -> int | None:
             row.dwLength = ctypes.sizeof(Status)
             if not ctypes.WinDLL("kernel32").GlobalMemoryStatusEx(ctypes.byref(row)):
                 return None
-            return int(row.ullAvailPhys // 2**20)
+            return int(getattr(row, field) // 2**20)
         for line in Path("/proc/meminfo").read_text(encoding="ascii", errors="replace").splitlines():
-            if line.startswith("MemAvailable:"):
+            if line.startswith(line_of):
                 return int(line.split()[1]) // 1024
     except Exception:  # noqa: BLE001 - not known
         return None

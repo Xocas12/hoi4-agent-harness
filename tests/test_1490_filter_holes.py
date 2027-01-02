@@ -307,7 +307,9 @@ def test_1490_the_keeper_sends_the_direct_checks_once_after_the_classes():
     route = _route([chan], clock)
     said = route.keep_filter()
     assert "the game's AI may not order: wing 28" in said and "theatre update" not in said
-    assert chan.posts == ["ai filter install"] * 6 + ["ai filter direct", "ai filter list"]
+    # (#1625: the naval classes' log is asked for after the install, once a DLL)
+    assert chan.posts == ["ai filter install"] * 6 + ["ai filter log"] * 2 + [
+        "ai filter direct", "ai filter list"]
     assert route.last_filter["direct"] == 5 and route.last_filter["mixed"] == 3
     clock[0] += route.FILTER_RENEW_S + 1
     assert route.keep_filter() == ""
@@ -330,7 +332,7 @@ def test_1490_a_dll_that_refuses_the_direct_checks_still_gets_the_list_and_it_is
     route2._filter_post = _late(route2._filter_post, "ai filter direct", times=1)
     said = route2.keep_filter()
     assert "the game's AI may not order: wing 28" in said and "theatre update" not in said
-    assert chan2.posts == ["ai filter install"] * 6 + ["ai filter list"]
+    assert chan2.posts == ["ai filter install"] * 6 + ["ai filter log"] * 2 + ["ai filter list"]
     clock[0] += route2.FILTER_RENEW_S + 1
     assert route2.keep_filter() == ""
     assert chan2.posts[-2:] == ["ai filter direct", "ai filter list"]

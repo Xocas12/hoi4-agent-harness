@@ -238,15 +238,17 @@ def test_1275_the_route_holds_its_claimed_units_and_their_fleet_and_renews_the_l
     said = r.keep_filter()
     assert said == "the game's AI may not order: task force 585, fleet 77, task force 599, wing 28"
     ops = [x.args[0] & 0xFF for x in chan.sent]
-    # #1490: the theatre update's direct checks go after the classes, once
-    assert ops == [cmdchannel.AF_INSTALL] * 6 + [cmdchannel.AF_DIRECT, cmdchannel.AF_LIST]
+    # #1490: the theatre update's direct checks go after the classes, once; #1625: the naval
+    # classes' log is asked for between them, once a DLL
+    assert ops == [cmdchannel.AF_INSTALL] * 6 + [cmdchannel.AF_LOG] * 2 + [
+        cmdchannel.AF_DIRECT, cmdchannel.AF_LIST]
     assert chan.sent[-1].args[:2] == (cmdchannel.AF_LIST | 5 << 16, r.FILTER_LEASE_S)
     assert _units(chan.sent) == [_h(TF, 585), _h(TF, 77), _h(TF, 599), _h(WING, 28)]
     assert r.last_filter["blocked"] == 2
     t[0] = 30.0
-    assert r.keep_filter() == "" and len(chan.sent) == 8            # not due, unchanged
+    assert r.keep_filter() == "" and len(chan.sent) == 10           # not due, unchanged
     t[0] = 61.0
-    assert r.keep_filter() == "" and len(chan.sent) == 9            # renewed, no install again
+    assert r.keep_filter() == "" and len(chan.sent) == 11           # renewed, no install again
     assert r.FILTER_LEASE_S >= 3 * r.FILTER_RENEW_S
     # a release order drops the unit from the list at once
     from hoi4_harness import airnavy_cmd as anc
@@ -286,11 +288,12 @@ def test_1275_a_dll_loaded_since_gets_the_classes_again_and_release_lets_go():
     r.keep_filter()
     # (the refused first pass asked for the direct checks and the list; #1490)
     assert [x.args[0] & 0xFF for x in chan.sent[2:]] == (
-        [cmdchannel.AF_INSTALL] * 6 + [cmdchannel.AF_DIRECT, cmdchannel.AF_LIST])
+        [cmdchannel.AF_INSTALL] * 6 + [cmdchannel.AF_LOG] * 2
+        + [cmdchannel.AF_DIRECT, cmdchannel.AF_LIST])
     assert r.release_filter() == "the game's AI has the fleets and wings back"
     assert chan.sent[-1].args == (cmdchannel.AF_RELEASE | 5 << 16,)
     assert r.release_filter() == ""             # nothing held: nothing sent
-    assert chan.sent[-1].args == (cmdchannel.AF_RELEASE | 5 << 16,) and len(chan.sent) == 11
+    assert chan.sent[-1].args == (cmdchannel.AF_RELEASE | 5 << 16,) and len(chan.sent) == 13
 
 
 def test_1275_the_responder_renews_and_releases_the_filter():

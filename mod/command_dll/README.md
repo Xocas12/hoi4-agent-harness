@@ -44,6 +44,17 @@ bytes match and the sources beside the package are unchanged (`shipped_dll.py`);
 the sessions folder before loading. A stale one is refused at start and fails CI, which also
 rebuilds it from the committed `signatures.h` and compares the bytes.
 
+## The AI command log (#1625)
+
+Once the filter's classes are installed, the harness asks the DLL (filter op 6) to log each AI
+command of the naval classes that reaches the filter: `LLMB|v5|dll|aicmd|vt=<class vtable RVA>|
+verdict=passed/dropped/dropped_mixed/cut|n=<units>|units=<type:id,... first six>|at28=<type:id>|
+ms=<tick>`. The AI's thread only fills a slot of a lock-free ring; the main thread writes the
+lines once a frame, at most 600 a minute, and once a minute how many it left out or lost.
+`cmdchannel.ai_command_line` reads a line and names the class. The log is for people; nothing
+reads it back to the harness or the LLM. A DLL from before refuses the op and the filter works as
+it did.
+
 ## Safety
 
 - Never writes to the game install. The DLL and its log live in the `--out` folder.

@@ -552,6 +552,12 @@ measure; nothing here was timed beside a game.
   side alone, when a newer save lands while the watch is inside a pass, or the own picture
   is more than 45 game days behind): it has a log line of its own, `catch-up read N: ...`,
   which says whose save turn it ran beside.
+* Where nobody plays and the responders take no save turns (16 logical processors, 8 GB free),
+  a process keeps what it worked out over the last 4 texts of saves and the brace indexes of
+  the last 4 (a save has up to two texts), not of one save (#1592, `savegame.keep_several`):
+  its pages, its save pass and an order's read are then often on three different saves. Under
+  8 GB of memory left to ask for it goes back to one save's for the rest of the session, and
+  says so. With a person playing it keeps one save's, as since #1418.
 * The save worker's child runs at the responder's priority. `HOI4_SAVE_WORKER_PRIORITY=below_normal`
   starts it below normal on Windows instead; the responder itself keeps its priority, and an
   answer that has not come after 10 s (or half the answer's timeout, if that is less) puts the
