@@ -529,7 +529,7 @@ def test_1553_a_read_that_went_ahead_without_the_turn_is_in_the_responders_log(h
         assert not turn.held                                # it read all the same, after 0.1 s
     said: list[str] = []
     responder.Responder._turns_said(_logging(said))
-    assert len(said) == 2, said
+    assert len(said) == 3, said           # the turns, then the CPU time
     assert re.match(r"responder GER: heavy turns: GER's read of a save for an order: went ahead after "
                     r"\d+\.\d s beside a build that takes minutes \(its turn for \d+\.\d s\)$", said[0])
     assert said[1].startswith("responder GER: heavy turns since the last line: 1 taken, ")
@@ -553,11 +553,11 @@ def test_1553_the_turns_counts_are_in_the_log_once_a_minute_and_only_when_a_job_
     assert said == []                                       # within the minute of the last look
     monkeypatch.setattr(responder, "TURNS_SAID_S", 0.0)
     responder.Responder._turns_said(me)
-    assert len(said) == 1 and re.match(
+    assert len(said) == 2 and re.match(
         r"responder GER: heavy turns since the last line: 3 taken, \d+ of them waited \d+\.\d s in all "
         r"\(longest \d+\.\d s\), 1 handed on between parts, 0 jobs went ahead without one", said[0])
     responder.Responder._turns_said(me)
-    assert len(said) == 1                                   # the counts start again: nothing new
+    assert len(said) == 2                                   # the counts start again: nothing new
 
 
 def test_1553_the_tick_writes_the_turns_lines(monkeypatch):

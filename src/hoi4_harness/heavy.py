@@ -115,6 +115,11 @@ class Turns:
         self._line: list[_Ask] = []
         self._looks: dict[int, float] = {}  # the looks being answered: thread -> since when
         self._notes: deque[str] = deque(maxlen=40)
+        #: #1603: the CPU seconds each job used, by its name, since the last ``cpu``; and the
+        #: thread time up to which a job at work is counted: thread -> [name, seconds].
+        self._cpu: dict[str, float] = {}
+        self._cpu_at: dict[int, list] = {}
+        self._cpu_from = (clock(), time.process_time())
         #: Since the last ``stats``: turns taken, those that waited and their seconds, the
         #: longest wait, turns handed on at a pause, jobs that went ahead without the turn,
         #: holders passed over (thread ended) and not waited for (over HOLD_S).
@@ -230,10 +235,27 @@ class Turns:
     @contextlib.contextmanager
     def turn(self, what: str, *, first: bool = False, wait_s: float | None = None):
         got = self.take(what, first=first, wait_s=wait_s)
+        ident = threading.get_ident()
+        outer = ident not in self._cpu_at           # a turn inside a turn is part of the same job
+        if outer:
+            self._cpu_at[ident] = [what, time.thread_time()]
         try:
             yield got
         finally:
+            if outer:
+                self._used()
+                self._cpu_at.pop(ident, None)
             self.give(got)
+
+    def _used(self) -> None:
+        """Count this thread's CPU time up to now for the job it is at, if it is at one."""
+        at = self._cpu_at.get(threading.get_ident())
+        if at is None:
+            return
+        now = time.thread_time()
+        with self._cv:
+            self._cpu[at[0]] = self._cpu.get(at[0], 0.0) + now - at[1]
+        at[1] = now
 
     def _again(self, what: str, depth: int) -> float:
         """Under the condition, the turn just let go: back in line for it, at the end."""
@@ -250,6 +272,7 @@ class Turns:
         job has had the turn for SLICE_S. The seconds that took; 0 with nobody waiting, inside
         the slice, and for a thread that has no turn. A look being answered is waited for
         first, by a thread that has no turn as well (``urgent``), and those seconds count."""
+        self._used()
         with self._cv:
             stood = self._for_looks()
             if self._holder is not threading.current_thread():
@@ -322,6 +345,15 @@ class Turns:
             out, self.count = self.count, self._zero()
         return out
 
+    def cpu(self) -> dict:
+        """Since the last call: ``wall`` and ``process`` (CPU) seconds, and ``jobs``, the CPU
+        seconds of each heavy job up to its last pause or its end, with the turn or without."""
+        now, used = self._clock(), time.process_time()
+        with self._cv:
+            jobs, self._cpu = self._cpu, {}
+            (since, before), self._cpu_from = self._cpu_from, (now, used)
+        return {"wall": now - since, "process": used - before, "jobs": jobs}
+
 
 #: The process's turns.
 TURNS = Turns()
@@ -381,3 +413,21 @@ def stats_line(stats: dict | None = None) -> str:
             f"waited {got['waited_s']:.1f} s in all (longest {got['longest_s']:.1f} s), "
             f"{got['handed']} handed on between parts, {got['ahead'] + got['stuck']} jobs went "
             f"ahead without one, {got['dead']} ended threads passed over")
+
+
+def cpu_line(cpu: dict | None = None, most: int = 6) -> str:
+    """One line for the log from ``Turns.cpu``: how busy this process was and which jobs used the
+    time (#1603). One process computes on one core at the most, so a figure near 100% means that
+    its jobs wait for each other, and the rest names what takes no turn (chat, log, orders)."""
+    got = TURNS.cpu() if cpu is None else cpu
+    if got["wall"] <= 0:
+        return ""
+    jobs = sorted(got["jobs"].items(), key=lambda row: -row[1])
+    rest = max(0.0, got["process"] - sum(got["jobs"].values()))
+    parts = [f"{what} {s:.1f} s" for what, s in jobs[:most] if s >= 0.05]
+    others = sum(s for _, s in jobs[most:])
+    if others >= 0.05:
+        parts.append(f"{len(jobs) - most} other jobs {others:.1f} s")
+    return (f"CPU since the last line: {got['process']:.1f} s in {got['wall']:.1f} s "
+            f"({100 * got['process'] / got['wall']:.0f}% of a core): "
+            + ", ".join([*parts, f"without a turn {rest:.1f} s"]))
