@@ -82,6 +82,9 @@ FLAG_AI_FILTER = 32768
 #: resolve slot (vtable slot 8), which fills a pointer its Read slot leaves to it, and refuses
 #: unless it found the unit type asked for. A layout opts in with ``resolve``; no other does.
 FLAG_RESOLVE = 65536
+#: With FLAG_ACTION only, and no command (#1475): what the other country would answer to that
+#: request, and why, as the diplomacy screen shows it before sending. See ``likely_answer``.
+FLAG_ANSWER = 131072
 #: A raid's source, as the command carries it (the token of each is its name in a save).
 RAID_SOURCES = {"air_base": 0, "rocket_site": 1, "naval_base": 2, "carrier": 3, "submarine": 4,
                 "building": 5}
@@ -939,9 +942,21 @@ def call_hold_ack(line: str) -> dict | None:
 
 
 #: The AI filter's operations (#1275) and how many handles one list message carries.
-AF_INSTALL, AF_LIST, AF_RELEASE, AF_REQUESTS = 1, 2, 3, 4
+AF_INSTALL, AF_LIST, AF_RELEASE, AF_REQUESTS, AF_DIRECT = 1, 2, 3, 4, 5
 AF_PER_CHUNK, AF_MAX = 15, 512
-_AF_UNITS = {"array": 0, "one": 1}
+_AF_UNITS = {"array": 0, "one": 1, "country": 3}
+#: A class's flag (#1490): its command is one plain list of units and a setting for all of them,
+#: so the DLL takes the held units out of the list and the others get the order. Without it a
+#: command that names a held unit is dropped whole.
+AF_SPLIT = 1
+
+
+def _af_units(name: str, k: dict) -> int:
+    """A class's second argument: where its command keeps its units, how, and the flags."""
+    if k.get("split") and k["units"] != "array":
+        raise ValueError(f"{name} is split but its units are not a list")
+    return (int(k["units_offset"], 16) | _AF_UNITS[k["units"]] << 16
+            | (AF_SPLIT << 24 if k.get("split") else 0))
 
 
 def _ai_filter_layout(lay: dict | None, allow_static: bool) -> dict:
@@ -970,10 +985,38 @@ def ai_filter_install(*, layouts: dict | None = None, allow_static: bool = False
             sig = bytes.fromhex(k["check_sig"])
             if len(sig) != 8:
                 raise ValueError(f"{name}'s check_sig is not 8 bytes")
-            args += [int(k["vtable_rva"], 16) | int(k["check_rva"], 16) << 32,
-                     int(k["units_offset"], 16) | _AF_UNITS[k["units"]] << 16]
+            args += [int(k["vtable_rva"], 16) | int(k["check_rva"], 16) << 32, _af_units(name, k)]
             blob += sig
         out.append(Recipe(0, 0x28, tuple(args), blob, FLAG_AI_FILTER, name="ai filter install"))
+    return out
+
+
+def ai_filter_direct(*, layouts: dict | None = None, allow_static: bool = False) -> list[Recipe]:
+    """The recipes that give the DLL the checks the engine calls by address, past the class's slot
+    (#1490): the daily theatre update's wing orders, five a message. A site is read as its
+    command's class is. The DLL takes one only when it starts with the layout's bytes, calls the
+    class's check and the check starts with its own; it is the DLL's while a list is held and the
+    game's own call again when every country let go. No recipe when the layout has no such site."""
+    f = _ai_filter_layout(layouts, allow_static)
+    d = f.get("direct")
+    if d is None:
+        return []
+    if d["status"] != "confirmed" and not (allow_static and d["status"] == "static"):
+        raise ValueError(f"the AI filter's direct checks are {d['status']}, not confirmed in the rig")
+    sites = list(d["sites"].items())
+    out = []
+    for at in range(0, len(sites), 5):
+        args, blob = [AF_DIRECT], b""
+        for site, s in sites[at:at + 5]:
+            k = f["classes"].get(s["command"])
+            if k is None or k["units"] not in ("array", "one"):
+                raise ValueError(f"the direct check {site} names no class read by its units")
+            sig, check = bytes.fromhex(s["site_sig"]), bytes.fromhex(k["check_sig"])
+            if len(sig) != 8 or len(check) != 8:
+                raise ValueError(f"the direct check {site}'s site_sig or check_sig is not 8 bytes")
+            args += [int(site, 16) | int(k["check_rva"], 16) << 32, _af_units(s["command"], k)]
+            blob += sig + check
+        out.append(Recipe(0, 0x28, tuple(args), blob, FLAG_AI_FILTER, name="ai filter direct"))
     return out
 
 
@@ -1000,6 +1043,13 @@ def af_sender(country: int) -> int:
     """The list entry that holds the AI's answers to every request of the country with this tag
     index; a request's own handle in the same list lets that one through (#1294)."""
     return 0xFFFFFFFF | country << 32
+
+
+def af_own(country: int) -> int:
+    """The list entry that holds every AI command of a class the layout reads by country
+    (``units: country``) for the country with this tag index: the AI's deploys from its stock
+    (#1473). The country's own posts and the screen's pass."""
+    return 0xFFFFFFFD | country << 32
 
 
 def af_kind(kind: int) -> int:
@@ -1061,14 +1111,20 @@ def ai_filter_release(country: int = 0, *, layouts: dict | None = None,
 
 
 def ai_filter_ack(line: str) -> dict | None:
-    """``{"op", "staged", "classes", "armed", "held", "blocked"}`` from an AI filter ack, else None."""
+    """``{"op", "staged", "classes", "armed", "held", "blocked", "mixed", "split", "direct",
+    "sites"}`` from an AI filter ack, else None. ``blocked``: the AI's posted orders dropped;
+    ``mixed``: those of them that named a unit the LLM does not hold too; ``split``: the orders a
+    held unit was taken out of, which went on for the others; ``direct``: the orders dropped at
+    the ``sites`` direct checks (#1490). A DLL from before has none of the last four: 0."""
     kv = dict(p.split("=", 1) for p in line.strip().split("|") if "=" in p)
     if "filter" not in kv:
         return None
     try:
         return {"op": int(kv["filter"]), "staged": kv.get("staged") == "1",
                 "classes": int(kv.get("classes", "0")), "armed": kv.get("armed") == "1",
-                "held": int(kv.get("held", "0")), "blocked": int(kv.get("blocked", "0"))}
+                "held": int(kv.get("held", "0")), "blocked": int(kv.get("blocked", "0")),
+                "mixed": int(kv.get("mixed", "0")), "split": int(kv.get("split", "0")),
+                "direct": int(kv.get("direct", "0")), "sites": int(kv.get("sites", "0"))}
     except ValueError:
         return None
 
@@ -1122,6 +1178,117 @@ def raid_odds_ack(line: str, scale: int = 100000) -> dict | None:
             "chances": {k: round(v / scale, 4) for k, v in out.items()},
             "success_or_better": round(s / scale, 4),
             "raw": {"factors": f, "risk": rk, "disaster": d, "critical": c}}
+
+
+#: #1502: the raids' phases as the game numbers them (the odds query reads the same field)
+RAID_PHASES = {1: "ASSEMBLING", 2: "PREPARING", 3: "PREPARED", 4: "IN_PROGRESS", 5: "ENDED"}
+_SWEEP_FNS = ("israid", "resolve", "victim", "symbol_name")
+
+
+def raid_sweep(first: int, count: int, country: int, *, layouts: dict | None = None,
+               allow_static: bool = False) -> Recipe:
+    """#1502: the read-only query for the raids aimed at ``country`` (its index) that it has
+    detected, among raid ids ``first`` .. ``first + count - 1`` and on past them while raids keep
+    turning up. ``first`` 0: the DLL starts from the highest raid id it has seen in this game (from
+    1 before its first read), so the window needs no save. The DLL resolves each id with the
+    game's own functions and names only those (``sweep=1|found=N|raids=...``); nothing else, not
+    even a count of the others. Nothing is posted."""
+    lay = layouts if layouts is not None else load_layouts()
+    q = (lay.get("queries") or {}).get("raid_sweep")
+    if q is None:
+        raise ValueError("no raid sweep query in the layouts")
+    if q["status"] != "confirmed" and not (allow_static and q["status"] == "static"):
+        raise ValueError(f"the raid sweep query is {q['status']}, not confirmed in the rig")
+    first, count, country = int(first), int(count), int(country)
+    if first < 0 or not 0 < count <= int(q.get("window", 256)) or first + count > 0xFFFFFFFF:
+        raise ValueError(f"raid ids {first} to {first + count - 1} are not a window")
+    if not 0 < country <= 0xFFFF:
+        raise ValueError(f"country {country} is not a country index")
+    rva = [_hex(q, f"{n}_rva") for n in _SWEEP_FNS]
+    sig = b"".join(bytes.fromhex(q[f"{n}_sig"]) for n in _SWEEP_FNS)
+    if len(sig) != 8 * len(_SWEEP_FNS):
+        raise ValueError("every raid sweep signature is 8 bytes")
+    args = (first | count << 32,
+            int(q["handle_type"]) | _hex(q, "type_symbol_offset") << 16 | country << 32,
+            rva[0] | rva[1] << 32, rva[2] | rva[3] << 32,
+            _hex(q, "phase_offset") | _hex(q, "detected_offset") << 16
+            | _hex(q, "target_offset") << 32 | _hex(q, "type_offset") << 48,
+            _hex(q, "owner_offset") | _hex(q, "owner_tag_offset") << 16
+            | _hex(q, "prep_offset") << 32 | _hex(q, "days_offset") << 48,
+            _hex(q, "target_province_offset") | _hex(q, "target_state_offset") << 16
+            | _hex(q, "province_id_offset") << 32 | _hex(q, "state_id_offset") << 48)
+    return Recipe(0, 0x28, args, sig, FLAG_ODDS | FLAG_REACH, name="raid sweep")
+
+
+def raid_sweep_ack(line: str) -> list[dict] | None:
+    """#1502: the detected raids on the asker from a sweep answer, each ``{raid, phase, type, by,
+    province, state, prep_hours, days_launchable}`` (``by`` a country index); None for any
+    other line."""
+    kv = dict(p.split("=", 1) for p in line.strip().split("|") if "=" in p)
+    if kv.get("sweep") != "1":
+        return None
+    out = []
+    for entry in filter(None, kv.get("raids", "").split(";")):
+        parts = entry.split(":")
+        if len(parts) != 8:
+            return None
+        try:
+            rid, phase = int(parts[0]), int(parts[1])
+            by, prov, state, prep, days = (int(x) for x in parts[3:])
+        except ValueError:
+            return None
+        out.append({"raid": rid, "phase": RAID_PHASES.get(phase, str(phase)), "type": parts[2],
+                    "by": by, "province": prov or None, "state": state or None,
+                    "prep_hours": prep, "days_launchable": days})
+    return out
+
+
+_ANSWER_FNS = ("sum", "clear", "is_ai")
+
+
+def likely_answer(request: str, actor: int, target: int, *, layouts: dict | None = None,
+                  allow_static: bool = False) -> Recipe:
+    """The read-only query for the diplomacy screen's "they will / will not accept" and its reasons
+    (#1475): the request as ``CDiplomaticActionCommand`` sends it, never posted, and the engine's
+    own functions for the sum (the layouts' ``queries.likely_answer``). Whether the request itself
+    may be sent yet (its action's status) does not matter here."""
+    lay = layouts if layouts is not None else load_layouts()
+    q = (lay.get("queries") or {}).get("likely_answer")
+    if q is None:
+        raise ValueError("no likely answer query in the layouts")
+    if q["status"] != "confirmed" and not (allow_static and q["status"] == "static"):
+        raise ValueError(f"the likely answer query is {q['status']}, not confirmed in the rig")
+    base = recipe_for("CDiplomaticActionCommand", layouts=lay, allow_static=True, action=request,
+                      actor=actor, target=target)
+    sig = b"".join(bytes.fromhex(q[f"{n}_sig"]) for n in _ANSWER_FNS)
+    if len(sig) != 8 * len(_ANSWER_FNS):
+        raise ValueError("every likely answer signature is 8 bytes")
+    blob = struct.pack("<5I4H", *(_hex(q, f"{n}_rva") for n in (*_ANSWER_FNS, "list_alloc", "need")),
+                       _hex(q, "enough_slot"), _hex(q, "action_offset"), _hex(q, "target_offset"), 0) + sig
+    return Recipe(base.ctor_rva, base.size, base.args, blob, FLAG_ACTION | FLAG_ANSWER, name="likely answer")
+
+
+def likely_answer_ack(line: str) -> dict | None:
+    """``{"can", "why", "human", "total", "need", "reasons": [(value, is a factor, text)]}`` from an
+    answer to :func:`likely_answer`; None for any other line."""
+    kv = dict(p.split("=", 1) for p in line.strip().split("|") if "=" in p)
+    if kv.get("answer") != "1":
+        return None
+    if kv.get("can") != "1":
+        return {"can": False, "why": kv.get("reason", "").strip(), "human": False, "reasons": []}
+    if kv.get("human") == "1":
+        return {"can": True, "why": "", "human": True, "reasons": []}
+    try:
+        reasons = []
+        for i in range(int(kv["n"])):
+            if f"r{i}" not in kv:           # the DLL's line holds only so many
+                break
+            value, _, text = kv[f"r{i}"].partition(" ")
+            reasons.append((int(value.rstrip("%")), value.endswith("%"), text.strip()))
+        return {"can": True, "why": "", "human": False, "yes": kv["yes"] == "1", "total": int(kv["total"]),
+                "need": int(kv["need"]), "reasons": reasons}
+    except (KeyError, ValueError):
+        return None
 
 
 #: #1256: where a reach plan's tail starts in the blob (the names must end before it), as in
@@ -1255,9 +1422,31 @@ def exempt(recipe: Recipe) -> bool:
     return bool(recipe.flags & FLAG_STATE) or recipe.name in UNGATED
 
 
+def lets_go(recipe: Recipe) -> bool:
+    """Whether ``recipe`` gives something back to the game's AI: a hold for 0 seconds, or the AI
+    filter's release."""
+    if recipe.flags & (FLAG_HOLD | FLAG_CALL_HOLD):
+        return len(recipe.args) > 1 and recipe.args[1] == 0
+    return bool(recipe.flags & FLAG_AI_FILTER and recipe.args and recipe.args[0] & 0xFFFF == AF_RELEASE)
+
+
+def unqueued(recipe: Recipe) -> bool:
+    """The posts that never wait for the rate limit (#1521), besides the ``exempt`` ones: the
+    reads, which a chat turn may be waiting for and which post no command; what gives a hold back,
+    at a stop above all; and the save request, which is sent with the session's save lock held
+    (save_guard, which also spaces them)."""
+    return (exempt(recipe) or bool(recipe.flags & (FLAG_ODDS | FLAG_REACH | FLAG_ANSWER))
+            or recipe.name == "CAutosave" or lets_go(recipe))
+
+
 #: The flags of the recipes that post no command into the game: the state read, the holds and the
 #: filter of the game's AI, the raid reads.
 NO_COMMAND = FLAG_STATE | FLAG_HOLD | FLAG_CALL_HOLD | FLAG_ODDS | FLAG_REACH | FLAG_AI_FILTER
+
+
+#: The flags of the posts that keep a hold or the AI filter going: they take turns with the orders
+#: (multi_llm.CommandGate).
+UPKEEP = FLAG_HOLD | FLAG_CALL_HOLD | FLAG_AI_FILTER
 
 
 def changes(recipe: Recipe) -> bool:
@@ -1335,11 +1524,11 @@ class CommandChannel:
             raise NotReady(f"the injected DLL takes recipe v{recipe_version(self.transport)}, "
                            f"this command needs v{recipe.wire} (rebuild and relaunch)")
         gate = self.gate if not exempt(recipe) else None
-        if gate is not None:
+        if gate is not None and not unqueued(recipe):
             from .multi_llm import RateLimited
 
             try:
-                gate.take(recipe.name)
+                gate.take(recipe.name, upkeep=bool(recipe.flags & UPKEEP))
             except RateLimited as exc:     # held back: the caller keeps the route it had
                 raise NotReady(str(exc)) from exc
         with self._lock:
@@ -1951,7 +2140,7 @@ def connect(pid: int, *, pid_files, save, dll: Path, wait_s: float = 10.0, trans
 
 class FileLock:
     """A cross-process lock for the few things every process of a session must do one at a time
-    (load the DLL, count the posts against the rate limit, count the clock holds, install into
+    (load the DLL, count the clock holds, install into
     the mod). Held by the operating system (lockfile.acquire): the system lets it go when its
     holder's process ends, so a dead holder never blocks it and a live one never loses it
     (#1189). ``TimeoutError`` when it cannot be had within ``wait_s``.

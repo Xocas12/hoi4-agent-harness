@@ -844,15 +844,25 @@ def compare(before: dict, after: dict, tag: str, today: str | None = None) -> li
     return out
 
 
+def _kept_snapshot(ctx) -> dict:
+    """``snapshot`` for the detector: a save's is kept until the save after it has been compared
+    (readings.kept), by the country, the game folder and the index it was read with."""
+    from . import readings
+
+    return readings.kept(save_text_of(ctx), "dlc_page.snapshot", lambda: snapshot(ctx),
+                         str(ctx.tag).upper(), str(getattr(ctx, "game_dir", None) or ""),
+                         objects=(getattr(ctx, "index", None),))
+
+
 @detector
 def detect_save(prev_ctx, ctx) -> list:
     """Track 1/3 detector: DLC-system changes between the previous and the newest save, plus
     the standing mission deadlines (counted from ``ctx.game_date`` when the context has it)."""
     if ctx is None:
         return []
-    after = snapshot(ctx)
+    after = _kept_snapshot(ctx)
     same = prev_ctx is None or save_text_of(prev_ctx) == save_text_of(ctx)
-    before = {} if same else snapshot(prev_ctx)
+    before = {} if same else _kept_snapshot(prev_ctx)
     return compare(before, after, str(ctx.tag).upper(), getattr(ctx, "game_date", None))
 
 

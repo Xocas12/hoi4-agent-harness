@@ -1,0 +1,120 @@
+"""What a detector read from a save's text, kept until the save after it has been compared.
+
+The world tree's detectors compare two saves (``alerts.run(prev_ctx, ctx)``), and each reads its
+facts from both texts. The old text was the new one of the build before, where the same facts
+were read from it already. Nothing kept them, so the first build from a new save read the save
+before once more, and a build from the log, where both sides are one save, read that save twice.
+
+``kept(text, name, make, *values, objects=())`` is ``make()``'s answer for ``text``, read once.
+It is kept under what the text says (its length and its hash), never under where the text lies in
+memory: a text freed and another put in its place cannot answer for it, and the same save read
+into another text is still that save. With it go the reading's ``name``, the ``values`` it was
+read with (the tag, the sides of a war: compared by value) and the ``objects`` (the game's index:
+the very same object, held here). ``make`` must answer from those alone.
+
+Every answer is handed out as a copy and a copy is what is kept, so a caller that changes its
+answer changes nobody else's. The readings of TEXTS_KEPT texts stay (the two a build compares).
+After a save pass those of every text that nothing reads any more go (hooks.settle_texts), which
+leaves one save's readings; a reading holds no text. ``HOI4_DETECTOR_READINGS=0`` turns the
+keeping off: every reading is then read from its text each time, as before.
+"""
+
+from __future__ import annotations
+
+import copy
+import os
+import threading
+
+from . import hooks
+
+#: The texts whose readings stay: the two a build compares.
+TEXTS_KEPT = 2
+_LOCK = threading.Lock()
+
+
+class _Of:
+    """One text's readings. ``ident`` is ``id()`` of the text they were last read from (what
+    hooks.settle_texts lets go by); ``facts`` are the answers by (name, values), each with the
+    objects it was read with."""
+
+    __slots__ = ("ident", "facts")
+
+    def __init__(self, ident: int):
+        self.ident = ident
+        self.facts: dict[tuple, tuple[tuple, object]] = {}
+
+
+#: (length, hash) of a text -> its readings, the text asked about first before the others.
+_KEPT: dict[tuple, _Of] = {}
+#: Answers given from what was kept, and answers read from a text (the tests and timings).
+COUNTS = {"kept": 0, "read": 0}
+
+
+def on() -> bool:
+    """Whether readings are kept (``HOI4_DETECTOR_READINGS``, on unless 0, off, no or false)."""
+    return os.environ.get("HOI4_DETECTOR_READINGS", "1").strip().lower() not in ("0", "off", "no", "false")
+
+
+def mark(text: str) -> tuple:
+    """What names a text: its length and its hash. A str keeps its hash, so each text is hashed
+    once (about 0.1 s for a save of 1942), and the raid detector hashes both texts already."""
+    return (len(text), hash(text))
+
+
+def kept(text: str, name: str, make, *values, objects: tuple = ()):
+    """``make()``'s answer for the save ``text``: read once for ``(name, values, objects)`` and
+    handed out as a copy from then on. Anything ``make`` raises passes through and is not kept."""
+    if not text or not on():
+        return make()
+    key = (name, values)
+    try:
+        hash(key)
+    except TypeError:            # a value that cannot be compared: read it each time
+        return make()
+    at = mark(text)
+    with _LOCK:
+        of = _KEPT.get(at)
+        held = of.facts.get(key) if of is not None else None
+    if (held is not None and len(held[0]) == len(objects)
+            and all(mine is theirs for mine, theirs in zip(held[0], objects, strict=True))):
+        COUNTS["kept"] += 1
+        return copy.deepcopy(held[1])
+    answer = make()
+    COUNTS["read"] += 1
+    try:
+        mine = copy.deepcopy(answer)
+    except Exception:  # noqa: BLE001 - an answer that cannot be copied is read each time
+        return answer
+    with _LOCK:
+        of = _KEPT.get(at)
+        if of is None:
+            while len(_KEPT) >= TEXTS_KEPT:
+                _KEPT.pop(next(iter(_KEPT)), None)
+            of = _KEPT[at] = _Of(id(text))
+        of.ident = id(text)
+        of.facts[key] = (tuple(objects), mine)
+    return answer
+
+
+def texts_kept() -> int:
+    """How many texts have readings here now."""
+    with _LOCK:
+        return len(_KEPT)
+
+
+def forget() -> None:
+    """Let every reading go (a test starts from nothing)."""
+    with _LOCK:
+        _KEPT.clear()
+
+
+@hooks.by_text
+def _keep(texts) -> None:
+    """The readings of any text that is none of ``texts`` go (hooks.settle_texts, after a save
+    pass): the save before has been compared, and nothing reads it again. A text is told by
+    identity here, as that call gives it; readings wrongly let go are read once more."""
+    live = {(id(text), len(text)) for text in texts if text}
+    with _LOCK:
+        for at, of in list(_KEPT.items()):
+            if (of.ident, at[0]) not in live:
+                _KEPT.pop(at, None)

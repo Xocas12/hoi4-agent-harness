@@ -20,7 +20,6 @@ from __future__ import annotations
 import json
 import os
 import re
-import shutil
 import time
 from collections import Counter
 from collections.abc import Callable
@@ -92,7 +91,9 @@ class Probe:
         self.sleep(1.0)                          # let the writer finish the file
         self.out.mkdir(parents=True, exist_ok=True)
         stem = f"refusal-{hour}-{division.replace(':', '_')}"
-        shutil.copyfile(path, self.out / f"{stem}.hoi4")
+        from ..shared_read import copy_shared
+
+        copy_shared(path, self.out / f"{stem}.hoi4")     # the game may write its next one now (#1554)
         side = {"hour": hour, "division": division, "province": province, "taken": taken,
                 "save": path.name}
         (self.out / f"{stem}.json").write_text(json.dumps(side, indent=1), encoding="utf-8")
@@ -206,7 +207,9 @@ VALUES = ("move_priority", "out_of_supply_days", "movement_progress", "location"
 def compare(save: Path, tag: str, refused: list[str], taken: list[str]) -> dict:
     """For a probe copy: per division its fields, army, plan types and battle side, and the
     field names that only refused (or only taken) divisions carry."""
-    data = Path(save).read_bytes()
+    from ..shared_read import read_shared
+
+    data = read_shared(Path(save))               # a save: never in the game's way (#1554)
     blocks, army, sides = division_blocks(data, tag), armies(data, tag), battle_sides(data)
 
     def one(key: str) -> dict:

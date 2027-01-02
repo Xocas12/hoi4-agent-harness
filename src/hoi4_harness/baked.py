@@ -468,10 +468,28 @@ class Delivery:
 
     @property
     def session(self):
-        session = self._session() if callable(self._session) else self._session
+        try:
+            session = self._session() if callable(self._session) else self._session
+        except (AttributeError, TypeError) as exc:
+            self._harness_bug(exc)
+            raise
         if session is not None and self.index is not None and getattr(session, "index", 1) is None:
             session.index = self.index
         return session
+
+    #: #1564: set when taking the live session raised a programming error
+    harness_bug: str | None = None
+
+    def _harness_bug(self, exc: Exception) -> None:
+        """#1564: an AttributeError or TypeError from the session's getter is the harness's own
+        bug (in U1459S a rebound name), not a game that is not ready: said once in the log, loud,
+        and kept for :meth:`why_not_live`. The exception goes on as before."""
+        text = (f"HARNESS BUG (not the game): the live channel's session for {self.tag} could not "
+                f"be taken: {type(exc).__name__}: {exc}. No order of {self.tag} reaches the game "
+                "by the live channel until this is fixed")
+        if text != self.harness_bug:
+            self.harness_bug = text
+            self._log(text)
 
     @contextlib.contextmanager
     def urgent_scope(self):
@@ -489,7 +507,10 @@ class Delivery:
         """None when an order can go live now, else the reason it cannot."""
         if not self.enabled:
             return "the live channel is off (no --live-channel)"
-        session = self.session
+        try:
+            session = self.session
+        except (AttributeError, TypeError):
+            return self.harness_bug
         if session is None:
             return "the live channel is not attached to the game yet"
         try:
@@ -2227,10 +2248,10 @@ def _start_day(start: str | None) -> str:
 def _save_day(path: Path) -> str | None:
     """The day a text save is dated (``1936-01-01``), or None (binary, unreadable, no date)."""
     from .adapters.savegame import save_date
+    from .shared_read import read_shared
 
     try:
-        with Path(path).open("rb") as handle:
-            head = handle.read(4096).decode("utf-8", errors="replace")
+        head = read_shared(Path(path), 4096).decode("utf-8", errors="replace")    # #1467
     except OSError:
         return None
     if not head.startswith("HOI4txt"):
@@ -2241,11 +2262,11 @@ def _save_day(path: Path) -> str | None:
 
 def _copy_atomic(src: Path, dst: Path) -> None:
     """``src`` to ``dst`` through a ``.part`` file: a copy cut short never stands as ``dst``."""
-    import shutil
+    from .shared_read import copy_shared
 
     dst.parent.mkdir(parents=True, exist_ok=True)
     part = dst.with_name(dst.name + ".part")
-    shutil.copyfile(src, part)
+    copy_shared(src, part)                       # a save: never in the game's way (#1554)
     os.replace(part, dst)
 
 
@@ -2895,10 +2916,10 @@ _HEAD_DATE = re.compile(rb'\bdate="?(\d+\.\d+\.\d+)')
 def _save_head_date(path: Path) -> str | None:
     """The in-game date at the head of a plain-text save, without reading the rest."""
     from .adapters import savegame as sg
+    from .shared_read import read_shared
 
     try:
-        with Path(path).open("rb") as handle:
-            m = _HEAD_DATE.search(handle.read(4096))
+        m = _HEAD_DATE.search(read_shared(Path(path), 4096))        # #1467
     except OSError:
         return None
     return sg.save_date(m.group(1).decode()) if m else None
@@ -2986,6 +3007,20 @@ def _where(exc: BaseException, frames: int = 3) -> str:
     return f"{type(exc).__name__}: {str(exc)[:120]} [at {at}]"
 
 
+def picture_age_line(report, today: str) -> str:
+    """#1517: the responder's line for a build whose save sections are more than
+    world_file.PICTURE_OLD_DAYS game days older than the game ('' otherwise). W1's SPR built
+    seven times from one save over three game weeks and no line said so."""
+    from .world_file import PICTURE_OLD_DAYS, days_between
+
+    save = getattr(report, "save_date", "") or ""
+    age = days_between(save, today) if save and today else None
+    if age is None or age <= PICTURE_OLD_DAYS:
+        return ""
+    return (f"the picture is {age} game days old: the save sections are from the save of {save}, "
+            f"the game is at {today}")
+
+
 def held_observer(observer, held=None):
     """``observer`` (the OwnView's WorldObserver) for the world tree: unable to read a save (no
     second parse, even when a newer save appears on disk between two builds), but following what
@@ -3008,19 +3043,23 @@ def held_observer(observer, held=None):
 
 
 def _follow(held) -> None:
-    """Copy what the held observer's source has read, unless it is reading right now."""
+    """Copy what the held observer's source has read: the last picture it finished, also while it
+    reads the next one.
+
+    #1517: this copied only while the source's read lock was free. Every log pass starts a
+    catch-up read of the newer save just before its build, so with saves landing every few game
+    days the build always found a read under way and kept its picture: W1's SPR built seven
+    times from the save of 07-07 while catch-up reads took 07-21 and 07-27. The source swaps a
+    new picture in under its looks' guard (world._Looks) and reads the next save outside it, so a
+    copy made as a look sees one whole save, never half of two, and never waits for a parse."""
     source = held.__dict__["_source"]
-    lock = source.__dict__.get("_refresh_lock")
-    if lock is not None and not lock.acquire(blocking=False):
-        return
-    try:
+    looks = source.__dict__.get("_looks")
+    guard = looks.look() if looks is not None else contextlib.nullcontext()
+    with guard:
         for name in ("world", "_key", "error", "me", "layer", "faction_changes", "ledger",
                      "index", "run_dir"):
             if name in source.__dict__:
                 held.__dict__[name] = source.__dict__[name]
-    finally:
-        if lock is not None:
-            lock.release()
 
 
 #: The tree's views written as files after each save (Track 1 item 9 / Track 2 write_views), so
@@ -3170,7 +3209,9 @@ class GameSight:
                                   adapter=_LiveAdapter(self.live) if self.live is not None else None,
                                   front=self.front, maps=args["maps"],
                                   layer=getattr(observer, "layer", None),
-                                  person=args.get("person", True))
+                                  person=args.get("person", True),
+                                  # #1492: the sections first, the pages on their own thread
+                                  pages=os.environ.get("HOI4_TREE_PAGES", "after"))
             try:
                 tools.write_reference(args["out_dir"], me)
             except Exception as exc:  # noqa: BLE001 - the reference files are a help
@@ -3211,8 +3252,19 @@ class GameSight:
     def _after_save(self, path: Path) -> None:
         """WorldWatch read a new save (its thread): the tree from that read, the factions file,
         the views as files, the maps; then the responder's listeners."""
+        from . import heavy
+
         took: dict[str, float] = {}
         at = time.perf_counter()
+
+        def pause() -> float:
+            # #1553: inside the watch's pass and its heavy turn, between two parts of this
+            # share: the turn goes to whoever waits for it. What that took is a part of its own.
+            waited = heavy.pause()
+            if waited >= heavy.COUNTED_S:
+                took["heavy turn"] = took.get("heavy turn", 0.0) + waited
+            return time.perf_counter()
+
         tree = self._make_tree()
         if tree is not None:
             try:
@@ -3221,7 +3273,7 @@ class GameSight:
                 self._maps_at = time.time()
             except Exception as exc:  # noqa: BLE001 - the chat stands without the tree
                 self.tree_error = f"{_where(exc)}"
-            took["tree"], at = time.perf_counter() - at, time.perf_counter()
+            took["tree"], at = time.perf_counter() - at, pause()
             try:
                 from . import tools
 
@@ -3230,10 +3282,10 @@ class GameSight:
                                   asof=str(getattr(last, "date", "") or ""))
             except Exception as exc:  # noqa: BLE001
                 self.tree_error = f"views: {_where(exc)}"
-            took["views"], at = time.perf_counter() - at, time.perf_counter()
+            took["views"], at = time.perf_counter() - at, pause()
         self._write_factions()
         self._write_names()
-        took["names"], at = time.perf_counter() - at, time.perf_counter()
+        took["names"], at = time.perf_counter() - at, pause()
         for listener in list(self.save_listeners):
             try:
                 listener(path)
@@ -3312,13 +3364,18 @@ class GameSight:
         if tree is None or not lines:
             return list(self.tree_alerts)
         self._catch_up()
+        from . import heavy
+
         try:
-            if tree.on_log_lines(lines) is not None:
-                self.tree_alerts = list(tree.alerts)
-            moved = any("|ctl|" in line for line in lines)
-            if moved and tree.maps and time.time() - self._maps_at >= MAP_REDRAW_SECONDS:
-                self._maps_at = time.time()
-                tree._draw_maps()
+            # #1553: one heavy job of the process at a time. The pass waits here for its turn
+            # (the responder's tick does not wait for the pass, #1526).
+            with heavy.turn(f"{getattr(tree, 'me', '') or 'the tree'}'s tree log pass"):
+                if tree.on_log_lines(lines) is not None:
+                    self.tree_alerts = list(tree.alerts)
+                moved = any("|ctl|" in line for line in lines)
+                if moved and tree.maps and time.time() - self._maps_at >= MAP_REDRAW_SECONDS:
+                    self._maps_at = time.time()
+                    tree._draw_maps()
         except Exception as exc:  # noqa: BLE001 - a failed pass leaves the last tree
             self.tree_error = f"{_where(exc)}"
         return list(self.tree_alerts)
@@ -3365,8 +3422,11 @@ class GameSight:
             # Not the save the watch is parsing now, nor one still being written.
             if not stale and (mark == reading[:2] or time.time() - mark[1] < CATCH_UP_SETTLE_S):
                 return
+            from . import heavy
+
             beside, began = self._turn_holder(), time.monotonic()
-            observer.refresh(state)
+            with heavy.turn(f"{getattr(observer, 'me', '') or 'the tree'}'s catch-up read"):
+                observer.refresh(state)         # #1553: a heavy job like the others
             self._caught(path, observer, time.monotonic() - began,
                          f"the own picture was {age} game days behind" if stale
                          else "the watch was inside a pass", beside)

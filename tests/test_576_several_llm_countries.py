@@ -152,15 +152,13 @@ def test_576_one_llm_country_has_no_slots_and_no_rate_gate(tmp_path, monkeypatch
     assert made[0] is None and isinstance(made[1], multi_llm.CommandGate)
 
 
-def test_576_a_rate_file_that_cannot_be_locked_holds_the_post_back(tmp_path, monkeypatch):
-    gate = multi_llm.CommandGate(tmp_path, "GER")
-
-    def stuck():
-        raise TimeoutError("cmd-rate.json.lock is held")
-
-    monkeypatch.setattr(gate, "_admit", stuck)
-    with pytest.raises(multi_llm.RateLimited):
-        gate.take("CStartConstructionCommand")
+def test_1521_rate_files_that_cannot_be_read_or_written_hold_no_post_back(tmp_path):
+    (tmp_path / "cmd-rate-SOV-1-aaaaaa.bin").write_bytes(b"")
+    (tmp_path / "cmd-rate-ENG-2-bbbbbb.bin").mkdir()
+    gate = multi_llm.CommandGate(tmp_path, "GER", wait_s=0.0)
+    gate.take("CStartConstructionCommand")
+    (tmp_path / "a file").write_text("")
+    multi_llm.CommandGate(tmp_path / "a file", "GER", wait_s=0.0).take("no folder for its file")
 
 
 def test_576_slots_are_the_play_ai_sessions_or_the_responders_own(tmp_path):

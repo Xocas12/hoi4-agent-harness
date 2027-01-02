@@ -228,6 +228,19 @@ TREE_MAX_S = 10.0
 #: The longest a prompt waits for the tree pass of lines that are held back when it is built
 #: (``Responder._tree_settle``) before it reads the pages as they are.
 TREE_WAIT_S = 3.0
+#: The longest the tick waits for the tree pass it has started (#1526). A pass of log lines takes
+#: a fraction of a second and the tick has its alerts in the same turn, as it always had. One
+#: that takes longer (a new save's sections and every alert detector: seconds alone, and minutes
+#: beside the responder's other threads in the war run's repeat, where a stop waited 8.5 minutes
+#: for one) goes on in its own thread: the tick's other work does not wait for it, and its
+#: alerts come with the tick that the end of the pass brings on.
+TREE_TICK_S = 1.0
+#: A tree pass that has been on its way this long is said in the log, and again each time this
+#: long has passed (#1526): the tick goes on without it, so nothing else would show that the
+#: tree's pages are that old until the pass ends, or that it never does.
+TREE_LONG_S = 60.0
+#: Seconds between two lines of what the heavy turns did (#1553), while any was taken.
+TURNS_SAID_S = 60.0
 #: Seconds between two ticks of ``baked --chat`` (it was a fixed 2 s sleep; an urgent wake runs
 #: the next one at once). The chat lines and the tree's pages are this fresh.
 TICK_S = 1.0
@@ -235,6 +248,9 @@ TICK_S = 1.0
 #: keeper posts only when its own interval has passed or its list changed, so this is how late a
 #: renewal or a new claim can be, whatever the tick is doing.
 LEASE_BEAT_S = 10.0
+#: #1502 W1b: how often the raidsweep thread looks at the game's date; it reads the game only when
+#: the day has changed (the fastest speed runs a day in about 2.7 s: cmd_layouts.json, speed)
+RAID_SWEEP_S = 1.0
 #: The longest ``close()`` waits for a list on its way before it gives the units back.
 RELEASE_WAIT_S = 2.0
 #: The tick and the leases' thread both start the renewals: one of them at a time looks and starts.
@@ -349,6 +365,22 @@ def gather_from_env(environ=None, name: str = GATHER_ENV) -> float | None:
 def _urgent(alerts) -> bool:
     """Did an urgent alert (severity 3) wake this: what a paced clock hold holds for (#647)."""
     return any(getattr(a, "severity", 0) >= alerts_mod.URGENT for a in alerts or ())
+
+
+class _TreePass:
+    """One tree pass on its way (#1526): the lines it took, and how it ended."""
+
+    __slots__ = ("batch", "wanted", "asked", "began", "done", "found", "error", "left", "thread",
+                 "said")
+
+    def __init__(self, batch: list[str], wanted: bool, asked: int, began: float):
+        self.batch, self.wanted, self.asked, self.began = batch, wanted, asked, began
+        self.said = began                   # when the log last said it is still on its way
+        self.done = threading.Event()
+        self.found: list = []
+        self.error: BaseException | None = None
+        self.left = False                   # whoever started it has gone on without it
+        self.thread: threading.Thread | None = None
 
 
 def _build_parts(last, count) -> str:
@@ -889,6 +921,9 @@ class Responder:
         self._tree_asked = 0
         self._tree_served = 0
         self._tree_lock = threading.RLock()         # one tree pass at a time, whoever makes it
+        #: #1526: the tree pass on its way, in a thread of its own; None between two passes.
+        #: Set and cleared under _tree_cv, as the lines and the counts beside it are.
+        self._tree_flight: _TreePass | None = None
         self._tick_thread: threading.Thread | None = None
         #: Since the last build line: log passes, their seconds, ticks whose pass was held
         #: back, passes that were asked for.
@@ -2038,12 +2073,12 @@ class Responder:
         """The tactical controller's pass, on a side thread (it may read a new save): one at a
         time, and only while an intent has unit orders owed or is in its hold."""
         fronts = getattr(self, "fronts", None)
+        last = getattr(self, "_fronts_thread", None)
+        if last is not None and last.is_alive():
+            return last         # asked first: the pass has the desk's lock while it posts (#1521)
         if fronts is None or not fronts.controller.available() \
                 or not (fronts.owed() or fronts.holding()):
             return None
-        last = getattr(self, "_fronts_thread", None)
-        if last is not None and last.is_alive():
-            return last
 
         def run() -> None:
             try:
@@ -2069,7 +2104,12 @@ class Responder:
         from . import airnavy_cmd
 
         route = airnavy_cmd.BOOKS.get(self.tag.upper())
-        if route is None or not getattr(getattr(route, "book", None), "claims", None):
+        if route is None:
+            return None
+        # #1557: an order waiting for its read-back and a deploy waiting for its wing (#1503)
+        # bring the pass on too, not only a claim
+        wants = getattr(route, "wants_pass", None)
+        if not (wants() if callable(wants) else getattr(getattr(route, "book", None), "claims", None)):
             return None
         last = getattr(self, "_standing_thread", None)
         if last is not None and last.is_alive():
@@ -2137,6 +2177,88 @@ class Responder:
 
         return _one_at_a_time(self, "_raid_hold_thread", f"raidhold-{self.tag}", run)
 
+    def raid_warn_tick(self) -> threading.Thread | None:
+        """#1502: on a side thread, the newest save's raids on this country (deskcmd.RAID_WARNS),
+        and wake the LLM with each new one as the game's "Incoming Raids Detected" alert does a
+        person. The game's daily read is the raidsweep thread's (raid_sweep_once); without that
+        thread this side thread does it too."""
+        from . import deskcmd
+
+        warn = deskcmd.RAID_WARNS.get(self.tag.upper())
+        if warn is None:
+            return None
+        last = getattr(self, "_raid_warn_thread", None)
+        if last is not None and last.is_alive():
+            return last
+        date = self._now_date()
+
+        sweep = deskcmd.RAID_SWEEPS.get(self.tag.upper())
+        swept = getattr(self, "_raid_sweep_thread", None)
+        if sweep is not None and swept is not None and swept.is_alive():
+            sweep = None                        # the raidsweep thread reads the game (W1b)
+
+        def run() -> None:
+            try:
+                alerts, note = warn(date)
+                if sweep is not None:           # no raidsweep thread: the tick's read, as before
+                    more, more_note = sweep(date)
+                    alerts = list(alerts) + list(more)
+                    note = "; ".join(n for n in (note, more_note) if n)
+                if note:
+                    self._log(f"responder {self.tag}: {note}")
+                if alerts:
+                    self.fast_wake(alerts)
+            except Exception as exc:  # noqa: BLE001 - the read must never kill its thread
+                self._log(f"responder {self.tag}: incoming raids: {type(exc).__name__}: {exc}")
+
+        thread = threading.Thread(target=run, daemon=True, name=f"raidwarn-{self.tag}")
+        self._raid_warn_thread = thread
+        thread.start()
+        return thread
+
+    def raid_sweep_once(self) -> list:
+        """#1502 W1b: the game's daily read of the raids on this country (deskcmd.RAID_SWEEPS),
+        with the wake it brings, then the save read on its own side thread (raid_warn_tick).
+        Run by the raidsweep thread, so a plan job or a long tree read in the tick does not hold
+        it: in W1b the tick ran it, and SPR went 7.10 to 7.12 without a read while it planned."""
+        from . import deskcmd
+
+        sweep = deskcmd.RAID_SWEEPS.get(self.tag.upper())
+        if sweep is None:
+            return []
+        # game.log's date only: the tree's stands still while it builds, and before the first
+        # game day is logged there is nothing to read for (W1b read one "1936-01-01")
+        date = (log_date(self._game_log()) if self._game_log() else None) \
+            or getattr(self, "_log_date_seen", None)
+        alerts, note = sweep(date)
+        if note:
+            self._log(f"responder {self.tag}: {note}")
+        woke = self.fast_wake(alerts) if alerts else []
+        self.raid_warn_tick()
+        return woke
+
+    def start_raid_sweep(self) -> Responder:
+        """#1502 W1b: the raidsweep thread (``raidsweep-<TAG>``): every RAID_SWEEP_S, the game's
+        date, and on a new day one read (a post, a wait for the ack, a line to parse), until
+        ``close()``. Started with the leases."""
+        from . import deskcmd
+
+        last = getattr(self, "_raid_sweep_thread", None)
+        if (last is not None and last.is_alive()) or self.tag.upper() not in deskcmd.RAID_SWEEPS:
+            return self
+
+        def run() -> None:
+            while not self._stopping.wait(RAID_SWEEP_S):
+                try:
+                    self.raid_sweep_once()
+                except Exception as exc:  # noqa: BLE001 - the read must never kill its thread
+                    self._log(f"responder {self.tag}: incoming raids: {type(exc).__name__}: {exc}")
+
+        self._raid_sweep_thread = threading.Thread(target=run, daemon=True,
+                                                   name=f"raidsweep-{self.tag}")
+        self._raid_sweep_thread.start()
+        return self
+
     def ai_filter_tick(self) -> threading.Thread | None:
         """#1275: send or renew the command DLL's AI filter list (the fleets and wings the LLM
         holds), on a side thread (the post waits for its ack). The DLL gives the units back to the
@@ -2153,8 +2275,9 @@ class Responder:
         def run() -> None:
             try:
                 said = route.keep_filter()
-                if said:
+                if said and said != getattr(self, "_ai_filter_said", ""):     # tried again in 5 s (#1477)
                     self._log(f"responder {self.tag}: {said}")
+                    self._ai_filter_said = said
             except Exception as exc:  # noqa: BLE001 - the filter must never kill its thread
                 self._log(f"responder {self.tag}: AI filter: {type(exc).__name__}: {exc}")
 
@@ -2189,7 +2312,7 @@ class Responder:
 
         self._lease_thread = threading.Thread(target=run, daemon=True, name=f"leases-{self.tag}")
         self._lease_thread.start()
-        return self
+        return self.start_raid_sweep()
 
     def launch_sends(self):
         """The requests of the launch plan's rules (launch_sends.py, #1474), or None when no
@@ -2227,6 +2350,27 @@ class Responder:
 
         thread = threading.Thread(target=run, daemon=True, name=f"launch-sends-{self.tag}")
         self._launch_sends_thread = thread
+        thread.start()
+        return thread
+
+    def sent_requests_tick(self) -> threading.Thread | None:
+        """#1475: what became of the requests this country sent, on a side thread (it reads a save)."""
+        from . import sent_requests
+
+        sent, last = sent_requests.SENT.get(self.tag.upper()), self.__dict__.get("_sent_thread")
+        if sent is None or (last is not None and last.is_alive()):
+            return last
+
+        def run() -> None:
+            try:
+                for said in sent.tick(str(self._now_date() or self._date() or "")):
+                    self._log(f"responder {self.tag}: {said}")
+                    self._late_news.append(said)
+            except Exception as exc:  # noqa: BLE001 - a request must never kill its thread
+                self._log(f"responder {self.tag}: requests sent: {type(exc).__name__}: {exc}")
+
+        thread = threading.Thread(target=run, daemon=True, name=f"sent-requests-{self.tag}")
+        self._sent_thread = thread
         thread.start()
         return thread
 
@@ -2670,7 +2814,7 @@ class Responder:
         out: dict[str, list[str]] = {}
         try:
             slack = campaign.start_slack()
-            for path, _mtime in save_files(Path(save_dir)):
+            for path, _mtime in W.start_first(save_files(Path(save_dir)), campaign):
                 head = W._head(path)
                 m = re.search(r'\bdate="?([\d.]+)', head) if head and head.startswith("HOI4txt") else None
                 if not m or not W.started_from(save_date(m.group(1)), day, slack):
@@ -5133,6 +5277,9 @@ class Responder:
         """Tell the tree the game's date (its pages are judged stale against it, #423), and log
         a build error once when it changes: GameSight kept them in ``tree_error``, read by
         nothing, so a tree that stopped building said nothing."""
+        # (through the class: the lines are said for whatever stands in for a responder)
+        Responder._tree_long(self)
+        Responder._turns_said(self)
         tree = getattr(self.sight, "tree", None) if self.sight is not None else None
         if tree is not None:
             try:
@@ -5145,10 +5292,29 @@ class Responder:
             self._tree_gen_said = gen
             took = sum((getattr(last, "seconds", None) or {}).values())
             save = getattr(last, "save_date", "")
+            with getattr(self, "_tree_cv", None) or contextlib.nullcontext():
+                # (a pass ends in its own thread and counts itself under this condition, #1526)
+                parts = _build_parts(last, getattr(self, "_tree_count", None))
             self._log(f"responder {self.tag}: world tree: build {gen} for {getattr(last, 'date', '?')} "
                       + (f"(save of {save}) " if save else "") +
-                      f"in {took:.1f} s ({getattr(last, 'written', 0)} files written)"
-                      + _build_parts(last, getattr(self, "_tree_count", None)))
+                      f"in {took:.1f} s ({getattr(last, 'written', 0)} files written)" + parts)
+            try:
+                from .baked import picture_age_line
+
+                old = picture_age_line(last, self._now_date() or "")
+            except Exception:  # noqa: BLE001 - a line, nothing the build depends on
+                old = ""
+            save = getattr(last, "save_date", "")
+            if old and save != getattr(self, "_old_picture_said", None):
+                # #1517: once per save a build keeps while the game moves on
+                self._old_picture_said = save
+                self._log(f"responder {self.tag}: world tree: {old}")
+        pages = getattr(tree, "last_pages", None)
+        if pages is not None and pages != getattr(self, "_tree_pages_said", None):
+            self._tree_pages_said = pages
+            self._log(f"responder {self.tag}: world tree: pages from the save of {pages[0] or '?'} "
+                      f"rendered in {pages[1]:.1f} s ({pages[2]} pages; slowest {pages[3]} "
+                      f"{pages[4]:.1f} s)")
         watch = getattr(self.sight, "watch", None) if self.sight is not None else None
         done = getattr(watch, "last_pass", None)
         if done is not None and done != getattr(self, "_watch_pass_said", None):
@@ -5223,22 +5389,32 @@ class Responder:
         times what the last one took, within TREE_MIN_S and TREE_MAX_S (#1173)."""
         return min(TREE_MAX_S, max(TREE_MIN_S, TREE_SHARE * self._tree_took))
 
-    def _tree_pass(self, lines: list[str]) -> list:
+    def _tree_pass(self, lines: list[str], wait: float | None = None) -> list:
         """The world tree's log pass; with the fast path at most every ``_tree_gap()`` seconds
         (its lines wait, none is skipped), and at once when the lines held back were asked for
-        (``tree_now``, ``_tree_settle``)."""
+        (``tree_now``, ``_tree_settle``).
+
+        #1526: a pass with lines is made in a thread of its own and waited for here at most
+        ``wait`` seconds (TREE_TICK_S, the tick's, when none is given). One that takes longer
+        goes on without its caller, who has the alerts that stand. The lines read meanwhile
+        wait for the next pass, in the order they came, and the end of the pass brings the
+        tick on, so its alerts are not a poll late. One pass at a time, whoever asked for it."""
         if self.sight is None:
             return []
-        if self.perception is None:
-            return list(self.sight.on_log_lines(lines))
-        with self._tree_lock:
+        wait = TREE_TICK_S if wait is None else wait
+        with self._tree_cv:
             held = bool(self._tree_lines)           # lines an earlier tick held back
             self._tree_lines += lines
-            with self._tree_cv:
-                asked = self._tree_asked
+            if self._tree_flight is not None:
+                # A pass is on its way and has outlasted whoever started it: these lines
+                # wait for the next one, and the alerts are those that stand.
+                self._tree_count[2] += int(bool(lines))
+                return self._tree_standing()
+            asked = self._tree_asked
             wanted = asked != self._tree_served
             now = time.monotonic()
-            if self._tree_lines and not wanted and now - self._tree_at < self._tree_gap():
+            if (self.perception is not None and self._tree_lines and not wanted
+                    and now - self._tree_at < self._tree_gap()):
                 # Throttled: the tree's alerts are those that stand. [] here would read as
                 # "every condition ended" and re-wake each one on the next pass.
                 self._tree_count[2] += 1
@@ -5247,23 +5423,94 @@ class Responder:
             # held back or carried, never neither (_tree_settle).
             self._tree_carrying, self._tree_began = held, now
             batch, self._tree_lines = self._tree_lines, []
-            try:
-                if batch:
-                    self._tree_at = now
-                found = list(self.sight.on_log_lines(batch))
-            finally:
-                if batch:
-                    self._tree_took = time.monotonic() - now
-                    self._tree_count[0] += 1
-                    self._tree_count[1] += self._tree_took
-                    self._tree_count[3] += int(wanted)
-                with self._tree_cv:
-                    self._tree_began, self._tree_carrying = None, False
-                    if wanted:
-                        self._tree_served = max(self._tree_served, asked)
-                    self._tree_cv.notify_all()
-            self._tree_last = found
-            return list(found)
+            if batch:
+                self._tree_at = now
+            flight = self._tree_flight = _TreePass(batch, wanted, asked, now)
+        if not batch:
+            self._tree_fly(flight)                  # no line to pass: the sight's alerts, read here
+        else:
+            flight.thread = threading.Thread(target=self._tree_fly, args=(flight,), daemon=True,
+                                             name=f"tree-pass-{self.tag}")
+            flight.thread.start()
+            flight.done.wait(wait)
+            with self._tree_cv:
+                if not flight.done.is_set():
+                    flight.left = True              # it goes on; its end brings the tick on
+                    return self._tree_standing()
+        if flight.error is not None:
+            raise flight.error
+        return list(flight.found)
+
+    def _tree_fly(self, flight: _TreePass) -> None:
+        """Make the pass ``flight``: in its own thread, or the caller's for a pass of no lines.
+        What it found, what it took and whom it served are written down under the tree's
+        condition, which every prompt that waits for a pass is told through."""
+        try:
+            with self._tree_lock:
+                flight.found = list(self.sight.on_log_lines(flight.batch))
+        except BaseException as exc:  # noqa: BLE001 - raised where the pass was asked for, or logged
+            flight.error = exc
+        took = time.monotonic() - flight.began
+        with self._tree_cv:
+            if flight.batch:
+                self._tree_took = took
+                self._tree_count[0] += 1
+                self._tree_count[1] += took
+                self._tree_count[3] += int(flight.wanted)
+            self._tree_began, self._tree_carrying = None, False
+            if flight.wanted:
+                self._tree_served = max(self._tree_served, flight.asked)
+            if flight.error is None:
+                self._tree_last = flight.found
+            self._tree_flight = None
+            flight.done.set()
+            left = flight.left
+            self._tree_cv.notify_all()
+        if left:
+            if flight.error is not None:
+                self._log(f"responder {self.tag}: world tree: the log pass failed after {took:.1f} s: "
+                          f"{type(flight.error).__name__}: {flight.error}")
+            self.kick.set()                         # its alerts, and the lines held back meanwhile
+
+    def _tree_long(self) -> None:
+        """Say when the pass on its way has been so for TREE_LONG_S, once each TREE_LONG_S
+        (#1526). The tick no longer stands still for a pass, so a pass that takes minutes, or
+        never ends, would leave the pages old and the log silent."""
+        cv = getattr(self, "_tree_cv", None)
+        if cv is None:
+            return
+        with cv:
+            flight, now = self._tree_flight, time.monotonic()
+            if flight is None or not flight.batch or now - flight.said < TREE_LONG_S:
+                return
+            flight.said = now
+            on, passed, waiting = now - flight.began, len(flight.batch), len(self._tree_lines)
+        self._log(f"responder {self.tag}: world tree: a log pass has been on its way for {on:.0f} s "
+                  f"({passed} lines in it, {waiting} more waiting for the next): the tree's pages "
+                  "are as old as that")
+
+    def _turns_said(self) -> None:
+        """#1553: what this process's heavy turns did, in the log. A wait that ended without
+        the turn is said when it happens (a read for an order that went ahead after its two
+        seconds, a job that kept the turn so long it is not waited for, a thread that ended
+        with it); the counts once each TURNS_SAID_S in which a job waited for another or
+        handed its turn on, so the next run shows how long the jobs waited for one another."""
+        from . import heavy
+
+        try:
+            for note in heavy.TURNS.notes():
+                self._log(f"responder {self.tag}: heavy turns: {note}")
+            now = time.monotonic()
+            if now - getattr(self, "_turns_at", 0.0) < TURNS_SAID_S:
+                return
+            self._turns_at = now
+            counts = heavy.TURNS.stats()
+            if any(counts.get(key) for key in ("waited", "handed", "ahead", "stuck", "dead")):
+                self._log(f"responder {self.tag}: {heavy.stats_line(counts)}")
+        except Exception as exc:  # noqa: BLE001 - lines for the log; the tick goes on
+            if not getattr(self, "_turns_failed", False):
+                self._turns_failed = True
+                self._log(f"responder {self.tag}: heavy turns: the log lines failed: {exc!r}")
 
     def _tree_standing(self) -> list:
         """The tree's alerts as they stand, for a tick whose pass is held back: the sight's own
@@ -5293,17 +5540,20 @@ class Responder:
         the prompt of any turn has every line the tick has read, as it had before there was a
         pace. Lines held back now are asked for here (a line from the person and an urgent
         wake asked sooner: ``tree_now``), and a pass that is carrying held-back lines is
-        waited for. The tick makes the pass; this waits for it, at most TREE_WAIT_S, then the
-        prompt reads the pages as they are and the log says so. With no line held back there
-        is nothing to wait for and this returns at once. A tick that has been inside one pass
-        for TREE_WAIT_S already (a save's build beside it) is not waited for at all, nor is
-        one of a responder that is closing. In the tick's own thread, and where no tick runs,
-        the pass is made here. A chat turn's row says what this took (``tree_wait_s``, in its
-        stages)."""
+        waited for. The tick has the pass made; this waits for it, at most TREE_WAIT_S, then
+        the prompt reads the pages as they are and the log says so. With no line held back
+        there is nothing to wait for and this returns at once. A pass that has been on its way
+        for TREE_WAIT_S already (a save's build) is not waited for at all, nor is one of a
+        responder that is closing. In the tick's own thread, and where no tick runs, the pass
+        is asked for here, within the same bound (#1526: the tick never sits in a pass). A chat
+        turn's row says what this took (``tree_wait_s``, in its stages)."""
         cv = getattr(self, "_tree_cv", None)
         if cv is None:
             return
         at = time.monotonic()
+        tick = self._tick_thread
+        # In the tick's own thread, and where no tick runs, nobody else starts the pass.
+        own = tick is None or tick is threading.current_thread() or not tick.is_alive()
         try:
             with cv:
                 if self._tree_lines and self._tree_served >= self._tree_asked:
@@ -5311,22 +5561,20 @@ class Responder:
                 asked = self._tree_asked
                 behind = self._tree_served < asked
                 carried = self._tree_carrying
-                if not behind and not carried:
+                # The pass a tick went on without has the lines that tick read. Its own prompt
+                # had them passed before #1526 (the tick sat in the pass), and waits for them
+                # here, within the bound. A prompt on another thread never waited for a pass of
+                # lines that were not held back.
+                flown = self._tree_flight if own else None
+                if flown is not None and not flown.batch:
+                    flown = None
+                if not behind and not carried and flown is None:
                     return                          # no line is held back: nothing to wait for
-            tick = self._tick_thread
-            if tick is None or tick is threading.current_thread() or not tick.is_alive():
-                try:
-                    if behind:
-                        self._tree_pass([])
-                except Exception as exc:  # noqa: BLE001 - the prompt reads the pages as they are
-                    self._log(f"responder {self.tag}: world tree: the pass asked for failed: "
-                              f"{type(exc).__name__}: {exc}")
-                return
-            if behind:
+            if behind and not own:
                 self.kick.set()                     # the tick's next turn is now
             began = self._tree_began
             if began is not None and at - began >= TREE_WAIT_S:
-                self._log(f"responder {self.tag}: world tree: the tick has been in one pass for "
+                self._log(f"responder {self.tag}: world tree: a pass has been on its way for "
                           f"{at - began:.0f} s; this prompt does not wait for the lines held "
                           "back and reads the pages as they are")
                 return
@@ -5334,18 +5582,39 @@ class Responder:
             deadline = at + TREE_WAIT_S
 
             def waiting() -> bool:
-                return self._tree_served < asked or (carried and self._tree_carrying)
+                return (self._tree_served < asked or (carried and self._tree_carrying)
+                        or (flown is not None and self._tree_flight is flown))
 
             def closing() -> bool:
                 return stopping is not None and stopping.is_set()
 
-            with cv:
-                while waiting() and not closing():
-                    left = deadline - time.monotonic()
-                    if left <= 0:
-                        break
-                    cv.wait(min(left, 0.25))
-                late = waiting() and not closing()
+            asked_here = False
+
+            def mine() -> bool:
+                # the pass of the lines held back is this thread's to ask for, once the pass
+                # that is on its way (if one is) has ended
+                return (own and not asked_here and self._tree_flight is None
+                        and self._tree_served < asked)
+
+            while True:
+                with cv:
+                    while waiting() and not closing() and not mine():
+                        left = deadline - time.monotonic()
+                        if left <= 0:
+                            break
+                        cv.wait(min(left, 0.25))
+                    late = waiting() and not closing()
+                    start = late and mine()
+                left = deadline - time.monotonic()
+                if not start or left <= 0:
+                    break
+                asked_here = True
+                try:
+                    self._tree_pass([], wait=left)
+                except Exception as exc:  # noqa: BLE001 - the prompt reads the pages as they are
+                    self._log(f"responder {self.tag}: world tree: the pass asked for failed: "
+                              f"{type(exc).__name__}: {exc}")
+                    return
             if late:
                 self._log(f"responder {self.tag}: world tree: the lines held back were not "
                           f"passed within {time.monotonic() - at:.1f} s; this prompt reads the "
@@ -5371,11 +5640,8 @@ class Responder:
                     self._log(f"responder {self.tag}: lifted a clock hold its process left behind")
             except Exception as exc:  # noqa: BLE001 - the clock is a help, never a blocker
                 self._log(f"responder {self.tag}: clock sweep: {type(exc).__name__}: {exc}")
-        if getattr(self, "live_rules", None) is not None:
-            try:
-                self.live_rules.tick()
-            except Exception as exc:  # noqa: BLE001 - a rule's check must never stop the tick
-                self._log(f"responder {self.tag}: live rules: {type(exc).__name__}: {exc}")
+        # on the judge thread: a fired rule's orders may wait for the post limit (#1521)
+        self._judge_soon()
         self.apply_live_updates()
         try:
             self._reviews_tick()
@@ -5473,6 +5739,10 @@ class Responder:
         except Exception as exc:  # noqa: BLE001 - the raid AI hold must never stop the tick
             self._log(f"responder {self.tag}: raid AI hold: {type(exc).__name__}: {exc}")
         try:
+            self.raid_warn_tick()
+        except Exception as exc:  # noqa: BLE001 - the raid warning must never stop the tick
+            self._log(f"responder {self.tag}: incoming raids: {type(exc).__name__}: {exc}")
+        try:
             self.ai_filter_tick()
         except Exception as exc:  # noqa: BLE001 - the AI filter must never stop the tick
             self._log(f"responder {self.tag}: AI filter: {type(exc).__name__}: {exc}")
@@ -5480,6 +5750,10 @@ class Responder:
             self.launch_sends_tick(lines)
         except Exception as exc:  # noqa: BLE001 - nor may the launch plan's requests
             self._log(f"responder {self.tag}: launch plan requests: {type(exc).__name__}: {exc}")
+        try:
+            self.sent_requests_tick()
+        except Exception as exc:  # noqa: BLE001 - nor may the requests this country sent
+            self._log(f"responder {self.tag}: requests sent: {type(exc).__name__}: {exc}")
         try:
             self.request_tick()
         except Exception as exc:  # noqa: BLE001 - nor may the person's requests
@@ -5717,8 +5991,13 @@ class Responder:
         if said:
             self._log(f"responder {self.tag}: {said}")
 
+    #: multi_llm.CommandGate of this process, when several LLM countries share the game.
+    command_gate = None
+
     def close(self) -> None:
         self._stopping.set()
+        if self.command_gate is not None:
+            self.command_gate.stop()        # no order waits on, nor follows what is given back here
         self._chat_kick.set()
         committer = getattr(self, "_committer", None)
         if committer is not None and not committer.close():
@@ -5760,6 +6039,8 @@ class Responder:
             self.typing.clear(self.tag)
         except (OSError, TimeoutError):
             pass
+        if self.command_gate is not None:
+            self.command_gate.close()
 
 
 def _one_at_a_time(owner, attr: str, name: str, run: Callable[[], None]) -> threading.Thread:

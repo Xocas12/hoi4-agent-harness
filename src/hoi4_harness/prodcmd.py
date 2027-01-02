@@ -240,17 +240,26 @@ class ProductionRoute:
 
         # one path for every harness save: a person's own autosave is put back (#1090)
         saved = save_guard.guarded(lambda: self._post(channel, SAVE, flag=1), autosave=self.autosave,
-                                   wait_s=self.save_wait_s, clock=self._clock, sleep=self._sleep)
+                                   wait_s=self.save_wait_s, clock=self._clock, sleep=self._sleep,
+                                   why=f"{self.tag}'s read of the production lines")
         if saved.ack is None or not saved.ack.posted:
             raise NotNow(saved.why or "the game did not take the save request", later=True)
         if saved.path is None:
             raise NotNow("the game did not write the save that was asked for", later=True)
-        text = saved.path.read_text(encoding="utf-8", errors="replace")
-        if not text.startswith("HOI4txt"):              # a binary save is never whole text: given up
-            raise NotNow(f"the save has no production for {self.tag} (a binary save cannot be read)")
-        if not whole(text):
-            raise NotNow("the save was not whole when it was read", later=True)
-        industry = save.read(text, self.tag)
+        from . import heavy
+        from .adapters import savegame as sg
+
+        # #1553: the read and its parse are one heavy job with one turn, at the front of the
+        # line (this is an order's read). The text is the one every reader of this save in the
+        # process shares, read through a shared handle (#1554).
+        with heavy.turn(f"{self.tag}'s read of a save for an order", first=True):
+            text = sg.opened_text(saved.path)
+            if not text.startswith("HOI4txt"):          # a binary save is never whole text: given up
+                raise NotNow(f"the save has no production for {self.tag} (a binary save cannot be "
+                             "read)")
+            if not whole(text):
+                raise NotNow("the save was not whole when it was read", later=True)
+            industry = save.read(text, self.tag)
         if industry.production is None:
             raise NotNow(f"the save has no production for {self.tag} (a binary save cannot be read)")
         day = _day(industry.date)

@@ -92,6 +92,7 @@ def main(argv=None) -> int:
             gate.take("bench")
             gate.record(i, "bench")
         post_ms = (time.perf_counter() - start) / 200 * 1000
+        gate.close()
         slots = multi_llm.ModelSlots(Path(tmp) / "slots", 3)
         start = time.perf_counter()
         for _ in range(200):

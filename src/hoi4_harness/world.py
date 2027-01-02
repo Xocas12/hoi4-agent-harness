@@ -808,8 +808,9 @@ def read_world(path: Path, me: str, *, layer=None, also: tuple[str, ...] = (),
     or named in ``also`` (its enemies, the person's country), up to MAX_COUNTRIES."""
     started = time.time()
     path = Path(path)
-    with path.open("rb") as handle:
-        magic = handle.read(8)
+    from .shared_read import read_shared
+
+    magic = read_shared(path, 8)                         # never in the game's way (#1467)
     if magic.startswith(b"HOI4bin") or bytes(1) in magic:
         raise ValueError(f"{path.name} is a binary save: set save_as_binary=no in settings.txt")
     text = sg.read_text(path)
@@ -1519,6 +1520,22 @@ def _air_lines(pic: Picture, index) -> list[str]:
         return []
 
 
+def _stock_lines(pic: Picture, index) -> list[str]:
+    """#1473: planes and missiles in the country's stock that no wing holds, and who deploys
+    them (airnavy_cmd.stock_lines): on the brief, not only on a page the LLM has to open."""
+    world = pic.world
+    full = getattr(world, "full", None) if world is not None else None
+    own = getattr(full, "countries", {}).get(pic.me) if full is not None else None
+    if own is None:
+        return []
+    from . import airnavy_cmd as ANC
+
+    try:
+        return ANC.stock_lines(pic.me, pic.date or "", own.stockpile, full.air_top, index)
+    except Exception:  # noqa: BLE001 - a stock that cannot be read costs only its lines
+        return []
+
+
 def _war_cause_lines(pic: Picture, limit: int = 8) -> list[str]:
     """Why each enemy is at war with the country, from the save: a guarantee of a country it
     fights, a faction shared with another enemy, a civil war. Live 11-29 wars arrived as "at
@@ -1675,6 +1692,7 @@ def brief_lines(pic: Picture, index=None, layer=None, *, states: int = 6, countr
         except Exception:  # noqa: BLE001 - a path that cannot be walked costs only its line
             pass
     lines += _air_lines(pic, index)
+    lines += _stock_lines(pic, index)
     if pic.world is not None and pic.world.losses is not None:
         from . import losses as LS
 
@@ -2176,7 +2194,10 @@ class Campaign:
     before this game ran. ``log_path``: game.log, the truth for the date: ``loaded()`` is the game
     date the current game was loaded at (the first LLMB line of the last load in the log)."""
 
-    def __init__(self, log_path: Path | None, started: float | None = None):
+    def __init__(self, log_path: Path | None, started: float | None = None,
+                 start_save: str | None = None):
+        #: the save play-ai had the game load (#558), None when the person loads it by hand
+        self.start_save = Path(start_save).name if start_save else None
         self.log_path = Path(log_path) if log_path else None
         self.started = time.time() if started is None else float(started)
         self._offset = 0
@@ -2264,10 +2285,15 @@ RELOAD_SLACK_DAYS = 2
 CAMPAIGN: Campaign | None = None
 
 
-def begin_campaign(log_path: Path | None, started: float | None = None) -> Campaign:
+#: The environment variable play-ai names that save to its responders in (#558).
+START_SAVE_ENV = "HOI4_START_SAVE"
+
+
+def begin_campaign(log_path: Path | None, started: float | None = None,
+                   start_save: str | None = None) -> Campaign:
     """Mark the start of a play session: from now on a save must belong to it (save_fits)."""
     global CAMPAIGN
-    CAMPAIGN = Campaign(log_path, started)
+    CAMPAIGN = Campaign(log_path, started, start_save)
     return CAMPAIGN
 
 
@@ -2314,21 +2340,87 @@ def _head(path: Path) -> str | None:
         return None
 
 
+def save_day(path: Path) -> str | None:
+    """The game date a text save names in its head (ISO), else None."""
+    head = _head(path)
+    match = re.search(r'\bdate="?([\d.]+)', head or "")
+    return sg.save_date(match.group(1)) if match else None
+
+
+def older_than_held(path: Path, held, game_date: str | None) -> bool:
+    """Whether the save at ``path`` is of an earlier game date than ``held`` (a World or
+    PublicWorld, or None) while the game's date (``game_date``, None when unknown) has not gone
+    back before it (#1517). A reader takes a newer save or a reload, never an older save of the
+    same game after a newer one."""
+    held_day = iso_day(getattr(held, "date", None))
+    day = save_day(path)
+    if not held_day or not day or day >= held_day:
+        return False
+    return not (game_date and iso_day(game_date) and iso_day(game_date) < held_day)
+
+
+def iso_day(value) -> str | None:
+    """``1936.5.1.12`` or ``1936-05-01`` as ``1936-05-01``; None when it is neither."""
+    if not value:
+        return None
+    text = str(value)
+    if re.fullmatch(r"\d{4}-\d{2}-\d{2}", text):
+        return text
+    try:
+        return sg.save_date(text)
+    except Exception:  # noqa: BLE001 - not a date
+        return None
+
+
+#: How many of the newest files are looked at whatever they are; older ones only as the save the
+#: game was loaded from.
+NEWEST_LOOKED_AT = 6
+#: (path, mtime) -> head: a folder holds many old saves, and they do not change.
+_OLD_HEADS: dict[tuple[str, float], str] = {}
+
+
+def _old_head(path: Path, mtime: float) -> str | None:
+    key = (str(path), mtime)
+    head = _OLD_HEADS.get(key)
+    if head is None:
+        head = _head(path)
+        if head is not None:
+            _OLD_HEADS[key] = head
+    return head
+
+
+def start_first(files: list, campaign: Campaign | None = None) -> list:
+    """``files`` (save_files) with the save play-ai loaded ahead of the others of its day (#558:
+    another campaign's save of the same date may be newer)."""
+    campaign = campaign if campaign is not None else CAMPAIGN
+    named = getattr(campaign, "start_save", None)
+    if not named or not campaign.start_slack():
+        return files
+    return sorted(files, key=lambda pm: pm[0].name != named)
+
+
 def newest_save(save_dir: Path, game_date: str | None, player: str | None = None,
                 campaign: Campaign | None = None) -> Path | None:
     """The newest text save that belongs to this moment of this campaign: written last, and
     fits() the game's date and the running session (``campaign``, by default CAMPAIGN), and
     (when known) the same player. A save written during the session always comes first; of the
     saves written before it that may be the one the game was loaded from, the one dated nearest
-    the load day (an exact-day save over one two days older, whatever was written last)."""
+    the load day (an exact-day save over one two days older, whatever was written last). The
+    save play-ai had the game load comes before them, and that save is looked for among every
+    file, not only the newest: live 01-01 it was the 48th newest of 71 (#558)."""
     if save_dir is None or not Path(save_dir).is_dir():
         return None
     from .adapters.savegame import save_files
 
     campaign = campaign if campaign is not None else CAMPAIGN
-    start: tuple[int, Path] | None = None
-    for path, mtime in save_files(Path(save_dir))[:6]:
-        head = _head(path)
+    start: tuple[tuple[bool, int], Path] | None = None
+    looking = campaign is not None and campaign.loaded() is not None
+    named = getattr(campaign, "start_save", None) if looking and campaign.start_slack() else None
+    for number, (path, mtime) in enumerate(save_files(Path(save_dir))):
+        old = campaign is not None and mtime < campaign.started
+        if number >= NEWEST_LOOKED_AT and not (looking and old):
+            continue
+        head = _old_head(path, mtime) if old else _head(path)
         if head is None or not head.startswith("HOI4txt"):
             continue
         match = re.search(r'\bdate="?([\d.]+)', head)
@@ -2342,8 +2434,9 @@ def newest_save(save_dir: Path, game_date: str | None, player: str | None = None
         if campaign is None or (mtime is not None and mtime >= campaign.started):
             return path
         gap = _days(saved, campaign.loaded()) or 0          # fits(): 0..RELOAD_SLACK_DAYS
-        if start is None or gap < start[0]:
-            start = (gap, path)
+        rank = (path.name != named, gap)
+        if start is None or rank < start[0]:
+            start = (rank, path)
     return start[1] if start is not None else None
 
 
@@ -2586,6 +2679,11 @@ class WorldObserver:
                     fog.withdraw(self.me)
             return self.world
         key = (str(path), path.stat().st_mtime)
+        if key != self._key and older_than_held(path, self.world, state.date if known else None):
+            # #1517: never back to an older save of the game (W1's watch read the start save of
+            # 07-04 after the reader held 07-07); only a reload, the game's own date going back,
+            # takes one
+            return self.world
         if key != self._key:
             try:
                 enemies = tuple(w.against for w in state.wars if getattr(w, "against", None))

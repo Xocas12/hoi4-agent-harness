@@ -92,8 +92,17 @@ def detect(prev_ctx, ctx) -> list:
         return []
     me = (getattr(ctx, "tag", "") or "").upper()
     out = []
+    from . import readings
+
+    def reserve(text: str) -> dict[str, int]:
+        # a save's reading is kept until the save after it has been compared (readings.kept)
+        return readings.kept(text, "air_idle_alert.reserve_planes", lambda: reserve_planes(text, me), me)
+
+    def idle_in(text: str) -> dict:
+        return readings.kept(text, "air_idle_alert.idle_wings", lambda: idle_wings(text, me), me)
+
     try:
-        had, has = reserve_planes(before, me), reserve_planes(now, me)
+        had, has = reserve(before), reserve(now)
     except Exception:  # noqa: BLE001 - a save this reader cannot place says nothing
         had, has = {}, {}
     if has and not had:
@@ -104,7 +113,7 @@ def detect(prev_ctx, ctx) -> list:
             f"({listed} in the stockpile, in no wing). Look view=air.", _date(now),
             f"air_reserve_unused|{me}|{_date(now)}"))
     try:
-        was, idle = idle_wings(before, me), idle_wings(now, me)
+        was, idle = idle_in(before), idle_in(now)
     except Exception:  # noqa: BLE001
         was, idle = {}, {}
     new = sorted(k for k in idle if k not in was)

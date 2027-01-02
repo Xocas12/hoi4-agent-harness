@@ -310,7 +310,8 @@ def test_1173_the_chat_thread_waits_for_the_tick_to_make_the_pass_and_reads_the_
         assert _wait_for(lambda: _marks(r, "chat_reply"), 60)
         assert "pages have: line 0, line 1." in r.chat_session.prompts[-1]
         assert sight.batches() == [["line 0"], ["line 1"]]
-        assert sight.made_by[-1] is loop.thread          # the tick made it; the chat thread waited
+        # the tick had it made (in the pass's own thread, #1526); the chat thread waited
+        assert sight.made_by[-1].name == "tree-pass-SOV" and sight.made_by[-1] is not r._chat_thread
         row = _marks(r, "chat_reply")[0]
         assert row["sent"] == 1 and row["stages"]["tree_wait_s"] >= 0
         assert not [line for line in said if "world tree:" in line]      # the wait ended with the pass
@@ -357,7 +358,7 @@ def test_1173_a_tick_long_inside_one_pass_is_not_waited_for(tmp_path, monkeypatc
         assert "pages have: line 0." in r.chat_session.prompts[-1]
         assert waits == []                               # the prompt waited for nothing
         assert "tree_wait_s" in _marks(r, "chat_reply")[0]["stages"]
-        assert any("the tick has been in one pass for" in line
+        assert any("a pass has been on its way for" in line
                    and "does not wait for the lines held back" in line for line in said)
         assert not any("were not passed within" in line for line in said)
     finally:
@@ -393,7 +394,7 @@ def test_1173_a_prompt_waits_for_the_pass_that_carries_the_lines_held_back(tmp_p
         result = r.chat_turn()
         assert [s.message.to for s in result.sent] == ["person"]
         assert "pages have: line 0, line 1, line 2." in r.chat_session.prompts[-1]
-        assert r._tree_asked == 0 and sight.made_by[-1] is ticker
+        assert r._tree_asked == 0 and sight.made_by[-1].name == "tree-pass-SOV"
         # it waited (the pass was let go 0.4 s after its wait began), and the wait ended with
         # the pass and not at its bound: the log has no line of a late pass
         assert waits.is_set() and _marks(r, "chat_reply")[0]["stages"]["tree_wait_s"] >= 0.3
@@ -558,7 +559,9 @@ def test_1173_a_prompt_built_on_another_thread_waits_for_the_tick_to_pass_the_li
         assert r._tree_asked == 0
         r.run_pending_job()                              # this thread: the prompt asks, and waits
         assert "pages have: line 0, line 1." in r.plan_session.prompts[-1]
-        assert sight.made_by[-1] is loop.thread          # the tick made the pass
+        # the tick had the pass made, in the pass's own thread (#1526): not this one
+        assert sight.made_by[-1].name == "tree-pass-SOV"
+        assert sight.made_by[-1] is not threading.current_thread()
     finally:
         loop.close()
 
@@ -578,7 +581,9 @@ def test_1173_a_wake_on_the_fast_path_thread_waits_for_the_tick_to_make_the_pass
         lost_kiev(r)                                     # this thread, as the wakes thread does
         r.run_pending_job()                              # and the turn it starts, on this thread too
         assert "pages have: line 0, line 1." in r.plan_session.prompts[-1]
-        assert sight.made_by[-1] is loop.thread          # the tick made the pass
+        # the tick had the pass made, in the pass's own thread (#1526): not this one
+        assert sight.made_by[-1].name == "tree-pass-SOV"
+        assert sight.made_by[-1] is not threading.current_thread()
     finally:
         loop.close()
 

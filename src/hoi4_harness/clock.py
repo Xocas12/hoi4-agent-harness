@@ -70,11 +70,30 @@ CHECK_GOOD_S = 0.1
 #: How long a pause whose ack was late is waited for before the game is asked whether it ever
 #: took it (``ClockHold._settled``).
 PENDING_S = 10.0
-#: The interpreter's thread switch interval in a process that holds the clock by pausing. With
-#: the default (5 ms) a thread that comes back from a file read waits behind every thread that
-#: computes: one read took 140 to 250 ms next to two busy threads, 1 to 3 ms at this interval
-#: (measured; #481). A hold's begin makes about fifteen such reads and writes before its post.
-SWITCH_S = 0.0005
+#: The interpreter's thread switch interval in a responder's process (#481, #1522). A thread
+#: that comes back from a file read waits for the interpreter behind every thread that computes,
+#: and on Windows that wait is counted in whole milliseconds of the system timer:
+#:   - at the default (5 ms) it ends on the timer's 15.6 ms tick: a 2 KB file read took 94 ms
+#:     beside one computing thread and 260 ms beside three (#481 saw 140 to 250 ms);
+#:   - under 1 ms it is a wait of 0, so every waiting thread spins through the kernel. At
+#:     0.5 ms, the setting from #481 until #1522, three computing threads did a tenth of their
+#:     work on three cores, and a responder burnt 3 to 4.5 cores in a live game;
+#:   - at 1 ms, with the 1 ms timer asked for (``fine_timer``), that read takes 9 ms and 36 ms
+#:     and nothing spins.
+SWITCH_S = 0.001
+#: The interval while a hold is being placed or lifted (``placing``): for those milliseconds
+#: the spin is worth it. A hold's begin makes about fifteen file reads and writes before its
+#: post; beside two computing threads it took 12 ms at this interval, 96 ms at SWITCH_S and
+#: 879 ms at the default (measured offline, #1522).
+PLACING_S = 0.0005
+#: The longest one block keeps PLACING_S (#1522). Placing or lifting a hold takes milliseconds,
+#: but the same call also waits for a late ack (PENDING_S) and tries a refused release again
+#: (39 s in the war run's repeat): past this the block goes back to the interval from before,
+#: so the spin is not back for those seconds, which come when the PC is overloaded.
+PLACING_MAX_S = 0.5
+#: A 1 ms wait that takes longer than this here is ending on the system's 15.6 ms tick: the
+#: fine timer is not in force (``timed_wait_ms``).
+FINE_MS = 5.0
 PAUSE_COMMAND, SPEED_COMMAND, SAVE_COMMAND = "CPauseGame", "CSetGameSpeedCommand", "CAutosave"
 NOT_OURS = "a person owns the game clock: the harness does not pause it or change its speed"
 
@@ -84,11 +103,122 @@ NOT_OURS = "a person owns the game clock: the harness does not pause it or chang
 OWNER_ENV = "HOI4_CLOCK_OWNER"
 
 
+_timer_asked: bool | None = None
+
+
+def fine_timer() -> bool:
+    """Ask Windows for a 1 ms timer for this process, once (winmm ``timeBeginPeriod``; the
+    request ends with the process). Without it a 1 ms wait ends on the 15.6 ms tick like any
+    other. False where there is nothing to ask (not Windows) or the call failed. Whether the
+    request is honoured is Windows' to say (it may ignore a process it throttles):
+    ``timed_wait_ms`` reads it back."""
+    global _timer_asked
+    if _timer_asked is None:
+        ok = False
+        if sys.platform == "win32":
+            try:
+                import ctypes
+
+                ok = ctypes.WinDLL("winmm").timeBeginPeriod(1) == 0
+            except (OSError, AttributeError):
+                ok = False
+        _timer_asked = ok
+    return _timer_asked
+
+
+def timed_wait_ms(rounds: int = 5) -> float:
+    """What a 1 ms timed wait of the interpreter's own kind takes here, in milliseconds (the
+    median of ``rounds``): 1 to 2 with a fine timer in force, about 15 on Windows without."""
+    lock = threading.Lock()
+    lock.acquire()
+    took = []
+    for _ in range(max(1, rounds)):
+        at = time.perf_counter()
+        lock.acquire(timeout=0.001)
+        took.append(time.perf_counter() - at)
+    return sorted(took)[len(took) // 2] * 1000.0
+
+
 def quick_threads() -> float:
-    """Shorten the thread switch interval to SWITCH_S (never lengthen it); the interval in force."""
+    """The thread switch interval of a responder's process: SWITCH_S (never lengthened), with
+    Windows' 1 ms timer asked for. Returns the interval in force."""
     if sys.getswitchinterval() > SWITCH_S:
         sys.setswitchinterval(SWITCH_S)
+    fine_timer()
     return sys.getswitchinterval()
+
+
+def threads_line() -> str:
+    """One line for the log: the interval in force and what a 1 ms wait really takes here."""
+    took = timed_wait_ms()
+    fine = took <= FINE_MS
+    return (f"threads: switch interval {sys.getswitchinterval() * 1000:g} ms; a 1 ms wait takes "
+            f"{took:.1f} ms here"
+            + ("" if fine else " (the 1 ms timer is not in force: a thread that comes back from a "
+                               "file read waits a tick of the system timer for the interpreter)"))
+
+
+_PLACING_LOCK = threading.Lock()
+_placing_inside = 0
+_placing_before: float | None = None
+
+
+class _Placing:
+    """PLACING_S for the length of one block, and for PLACING_MAX_S at the most. Counted: two
+    holds placed at the same time both get it, and the interval from before comes back when the
+    last one is out, whatever ended the block, or has had its PLACING_MAX_S."""
+
+    def __init__(self) -> None:
+        self._counted = False
+        self._timer: threading.Timer | None = None
+
+    def __enter__(self) -> None:
+        global _placing_inside, _placing_before
+        with _PLACING_LOCK:
+            if not _placing_inside:
+                now = sys.getswitchinterval()
+                _placing_before = now if now > PLACING_S else None
+                if _placing_before is not None:
+                    sys.setswitchinterval(PLACING_S)
+            _placing_inside += 1
+            self._counted = True
+        # a block that is still waiting (a late ack, a refused release) is counted out here
+        self._timer = threading.Timer(PLACING_MAX_S, self._leave)
+        self._timer.daemon = True
+        self._timer.name = "clock-placing"
+        self._timer.start()
+
+    def _leave(self) -> None:
+        """Out of the count, once: at the block's end, or after PLACING_MAX_S inside it."""
+        global _placing_inside, _placing_before
+        with _PLACING_LOCK:
+            if not self._counted:
+                return
+            self._counted = False
+            _placing_inside -= 1
+            if not _placing_inside and _placing_before is not None:
+                sys.setswitchinterval(_placing_before)
+                _placing_before = None
+
+    def __exit__(self, *exc) -> None:
+        timer, self._timer = self._timer, None
+        if timer is not None:
+            timer.cancel()
+        self._leave()
+
+
+def placing() -> _Placing:
+    """The block in which a hold is placed or lifted: ``with placing(): ...``."""
+    return _Placing()
+
+
+def _placed(method):
+    """A hold's method that runs inside ``placing()``."""
+    @functools.wraps(method)
+    def inner(self, *args, **kwargs):
+        with placing():
+            return method(self, *args, **kwargs)
+    return inner
 
 
 def owner_for(person: str | None, asked: str | None = None, env=None) -> str:
@@ -312,7 +442,8 @@ class Clock:
         from . import save_guard
 
         # one path for every harness save: a person's own autosave is put back (#1090)
-        ack = save_guard.guarded(lambda: self._post(SAVE_COMMAND, flag=1), wait=False).ack
+        ack = save_guard.guarded(lambda: self._post(SAVE_COMMAND, flag=1), wait=False,
+                                 why="the clock's save").ack
         if ack is None or not ack.posted:
             raise ClockRefused("the game did not take the save request")
 
@@ -408,8 +539,8 @@ _HOLDS_LOCK = threading.Lock()
 
 def holding_here() -> bool:
     """Whether a hold of this process holds the game clock now: from its ``begin`` to its ``end``,
-    its orders going out included. What it asks the game for meanwhile is never made to wait
-    its turn (save_guard, #1455): the game is waiting for it."""
+    its orders going out included. A save that can wait is not asked for meanwhile (save_guard,
+    #1557): the game is stopped for the decision, and a save would stop it for longer."""
     with _HOLDS_LOCK:
         holds = list(_HOLDS)
     return any(hold.holding for hold in holds)
@@ -565,6 +696,7 @@ class ClockHold:
 
     # --- the three steps ----------------------------------------------------------------------
 
+    @_placed
     def begin(self, why: str = "", *, early: bool = False) -> bool:
         """Hold the clock. False (and nothing done) when it cannot be held.
 
@@ -705,6 +837,7 @@ class ClockHold:
                 return
             self._mark("clock_hold", step="apply")
 
+    @_placed
     def end(self) -> None:
         with self._lock:
             if not self.holding:

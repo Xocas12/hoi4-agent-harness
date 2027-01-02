@@ -295,7 +295,8 @@ def test_1090_the_routes_read_the_guarded_save():
     """prodcmd and deskcmd read the path the guard gives (the harness's copy with a person)."""
     for name in ("prodcmd.py", "deskcmd.py"):
         text = (SRC / name).read_text(encoding="utf-8")
-        assert "saved.path.read_text(" in text, name
+        # #1553, #1554: through a shared handle, as the text every reader of that save shares
+        assert "sg.opened_text(saved.path)" in text, name
 
 
 @pytest.fixture(autouse=True)

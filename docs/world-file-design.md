@@ -566,11 +566,97 @@ measure; nothing here was timed beside a game.
   built are asked for, the tick passes them at once, and the prompt reads the tree after that
   (`Responder._tree_settle`). A line from the person and an urgent wake ask sooner, when the
   turn begins (`Responder.tree_now`), so the pass is made while the turn takes its looks. A
-  prompt built on another thread than the tick's waits for the pass for at most 3 s
-  (`TREE_WAIT_S`), and not at all for a tick that has been inside one pass for that long (a
-  save's build beside it). With no line held back nothing is asked for and no prompt waits.
-  The log says when a prompt went on without the lines, and a chat turn's row has the wait as
-  `tree_wait_s` in its stages.
+  prompt waits for the pass for at most 3 s (`TREE_WAIT_S`), and not at all for a pass that
+  has been on its way for that long (a save's build). With no line held back nothing is asked
+  for and no prompt waits. The log says when a prompt went on without the lines, and a chat
+  turn's row has the wait as `tree_wait_s` in its stages.
+* The tick does not sit in a pass (#1526). A pass of log lines is made in a thread of its own
+  (`tree-pass-<TAG>`) and the tick waits for it for at most one second (`TREE_TICK_S`): an
+  ordinary pass takes a fraction of that, and the tick has its alerts in the same turn. A pass
+  that takes longer (a new save's sections, pages and detectors took 97 to 579 s beside the
+  responder's other threads in the war run's repeat, and a stop waited 8.5 minutes for one)
+  goes on without the tick, whose other work is done meanwhile: the stop file, the orders, the
+  raid warning, the wakes of its own detectors. There is one pass at a time. The lines read
+  while one is on its way wait for the next, in the order they came, and the end of the pass
+  brings the tick on at once, so the alerts it found are not a poll late. A prompt built in
+  the tick's own thread waits for the pass that has that tick's lines, within the same 3 s.
+* Heavy work takes turns (#1553, `heavy.py`). Reading a save, a build's sections and pages,
+  the detectors and a route's read of a save are computed by one thread of a responder at a
+  time. Two threads that compute at once do not go faster under the interpreter's lock, and a
+  build lets go of that lock at every small file operation and then stands in line behind
+  every thread that computes: beside three threads reading saves without pause, a build that
+  takes 10 s alone was not done after 75 s. A job asks for the turn (`heavy.turn`); a read
+  for an order goes to the front of the line; a long job hands the turn on between its parts
+  (`heavy.pause`) once it has had it for a second, and at once when a read for an order
+  waits. Nobody waits for ever: after 20 s (2 s for an order's read) a job goes on without
+  the turn, a holder that has had it for 60 s or whose thread is gone loses it, and the log
+  says each of these and, once a minute, the counts. Chat, a stop, the orders and a hold's
+  begin and end take no turn. `HOI4_HEAVY_TURNS=0` turns it off. Measured with a save of
+  1942-04-17, sections / all pages, in a 75 s window (tests/test_1553_heavy_turns.py has the
+  rules, these are one PC's seconds):
+
+  | beside the build | without turns | with turns |
+  |---|---|---|
+  | nothing (one process, quiet PC) | 5.5 / 9.9 s | 5.4 / 9.9 s |
+  | 3 threads computing without pause | not done in 75 s | 7.1 / 14.6 s |
+  | 6 such threads | not done in 75 s | 8.9 / 19.7 s |
+  | three processes at once, nothing else in them (PC about 45% busy with other work) | 15.7 / 29.5 s | 12.3 / 22.9 s |
+  | three processes, 3 such threads in each (same PC load) | not done in 75 s | 17.1 / 37.4 s |
+  | three processes, 3 threads each doing 0.5 s of work every 2.5 s (same PC load) | 17.4 / 38.8 s | 12.8 / 25.6 s |
+
+  Turns order only the jobs that take one: a thread that computes without a turn still
+  stands in the build's way as before.
+* A save is decoded once per process, and no reader holds it against the game (#1553,
+  #1554). Every reader of a whole save in a responder takes the process's one text of it
+  (`savegame.opened_text`, `loose_text`: the same characters `Path.read_text` and the tools'
+  own decode gave, tests/test_1553_shared_decode.py and, on real saves,
+  tests/test_1553_real_saves.py), where each route, tool and detector decoded the 80 MB file
+  again. Every read and copy of a save goes through a handle that lets the game rename its
+  new autosave over the file (`shared_read`), so a harness read can no longer make the
+  game's own save fail with errno 13 (tests/test_1554_shared_save_reads.py searches the
+  package for a plain open of a save).
+* Saves keep their distance (#1557, `save_guard.py`). With nobody playing, every save the
+  harness asks for stops the game while it is written, about 8 s: 68 of them in the 30
+  minutes of the war run's repeat, 36 of those for the two reads around each wing or fleet
+  order. Now a save that nothing waits for urgently (an order's read-back, the standing
+  orders' check) is asked for no sooner than `HOI4_SAVE_EVERY_S` (60 s; 0 turns sharing and
+  spacing off) after the last save, whoever asked for that one and also when the game wrote
+  it by itself, and never while a hold has the game paused; it waits without a lock, and one
+  save serves every country that waits. An order does not wait: it is placed by the newest
+  save when that one was asked for after the route's last order that changes what a later
+  order reads (a deploy, a split, a rebase, a disband, a fleet's area, base or move) and no
+  longer ago than the gap and 30 s, with the LLM's own mission, region and period orders put
+  over what the save shows (`airnavy_cmd.as_ordered`), so the orders of one answer are placed
+  by one save; in any other case a save is asked for at once. An order refused as such an
+  older save placed it is placed once more by a save asked for at once, and the answer says
+  so. The unit is claimed and on the AI filter's list from the post. A deploy and a split
+  ask for a save at once before the order and after it: the wing they make is told from the
+  others by what the save before the order shows, and only a save has its number. Every other
+  order is read back by the standing pass (`standing-<TAG>`) from the next save asked for
+  after it: the answer says that it waits for that save, and the LLM is told again only when
+  the save does not show the order. A standing order is judged, and given again, only by a
+  save asked for after its own last post (`Claim.after`). Every save asked for and every
+  request served by another's is in the log with its purpose (`save asked for: GER's read
+  before a wing order (at once; ...)`, `save shared: ...`). Replaying the run's 68 requests
+  under these rules gives 38 saves at 60 s and 45 at 20 s (an estimate: it takes the orders
+  of one answer as posted within seconds, which is what the change is for).
+* A detector reads a save once (#1562, `readings.py`). The detectors compare two saves and
+  read their facts from both texts. The old text was the new one of the build before, and
+  what the readers keep per save is let go when the watch has read the new save, which is
+  before the tree compares the two: the first build from a new save read the save before
+  once more, with nothing of it at hand, and a build from the log read its one save twice.
+  Now what a detector read from a text (the air reserve and the idle wings, the outdated
+  lines, the spy, navy and DLC snapshots, the empty battle plans, the bomb stock) is kept
+  for the two texts a build compares, under what the text says (its length and hash, never
+  its place in memory), the country, the sides of a war and the index it was read with,
+  and handed out as a copy. After a save pass only the readings of the texts still read
+  stay (`hooks.settle_texts`): one save's, under 0.1 MB a country, and no text. Offline on
+  the eight saves of the war run's repeat (GER, three such processes at once): `alerts.run`
+  in the first build from a new save took 10.1 s before and 2.1 s after (medians of seven),
+  in a build from the log 0.40 and 0.03 s, and the watch's whole pass after a new save
+  18 to 23 s before and 12 to 14 s after. Every alert of every build is the one the code
+  gave before, also across a skipped save and a load of an earlier one.
+  `HOI4_DETECTOR_READINGS=0` turns the keeping off.
 * The lines say where the time went. The build line ends with the seconds of each part (`log`,
   `own save`, `public read`, `public save`, `render`, `write`) and the log passes since the
   last line: how many, their seconds, the ticks whose pass was held back, the passes asked

@@ -1284,6 +1284,8 @@ def changes(before: list[str], after: list[str], renamed: dict[str, str] | None 
 #: A save that fails to read is tried this many times, then left until it changes (a 70 MB
 #: save takes ~30 s to parse, on the PC the person plays on).
 MAX_TRIES = 3
+#: The part of a pass that is its wait for the process's heavy turn (heavy.py, #1553).
+HEAVY_PART = "heavy turn"
 
 
 def newest_save(save_dir: Path, game_date: str | None = None) -> Path | None:
@@ -1616,6 +1618,34 @@ class WorldWatch:
             return {"error": f"view {view} is not available here"}
         return self.own_query(view, ident)
 
+    def _older(self, path: Path, mark: tuple, parsed=None) -> bool:
+        """#1517: whether the save ``mark`` names is of an earlier game date than the one this
+        watch published or the own reader holds, the game's date not having gone back before it
+        (a reload). W1's watch published the start save of 07-04 after the builds held 07-07. Such
+        a save is not read again (its tries are used up) and the error says why."""
+        from .world import iso_day, older_than_held, save_day
+
+        try:
+            date = _game_date(self.state() if self.state is not None else None)
+        except Exception:  # noqa: BLE001 - as in check
+            date = None
+        observer = self._observer()
+        for held in (getattr(observer, "world", None), self.world):
+            if parsed is not None:
+                day, held_day = iso_day(getattr(parsed, "date", None)), iso_day(getattr(held, "date", None))
+                older = bool(day and held_day and day < held_day
+                             and not (date and iso_day(date) and iso_day(date) < held_day))
+            else:
+                older = older_than_held(path, held, date)
+            if older:
+                self._tries[mark] = MAX_TRIES
+                with self._lock:
+                    day = iso_day(getattr(parsed, "date", None)) if parsed is not None else save_day(path)
+                    self.error = (f"{path.name}: the save of {day} is older than the save of "
+                                  f"{iso_day(held.date)} already held; not published")
+                return True
+        return False
+
     def _observer(self):
         if self.observer is None:
             return None
@@ -1657,21 +1687,26 @@ class WorldWatch:
     def prewarm(self, views=PREWARM) -> list[str]:
         """Render the usual screens for the save just read, one after another in this thread
         (never a second parser beside it). Stops when a newer save appears. A look that comes
-        meanwhile renders on its own and does not wait."""
+        meanwhile renders on its own and does not wait. One heavy job with its turn (#1553),
+        handed on between two screens when another job waits."""
+        from . import heavy
+
         key = self._seen
         done: list[str] = []
         started = time.time()
         self.reading = key
-        for view, ident in views:
-            if self._stop.is_set() or self._seen != key or self._newer_than(key):
-                break
-            if self.cache.has(key, view, self._slot(view, ident)):
-                continue
-            try:
-                self.query(view, ident)
-            except Exception:  # noqa: BLE001 - a screen that fails is rendered when asked
-                continue
-            done.append(view)
+        with heavy.turn(f"{self.me or 'the watch'}'s usual screens"):
+            for view, ident in views:
+                if self._stop.is_set() or self._seen != key or self._newer_than(key):
+                    break
+                if self.cache.has(key, view, self._slot(view, ident)):
+                    continue
+                try:
+                    self.query(view, ident)
+                except Exception:  # noqa: BLE001 - a screen that fails is rendered when asked
+                    continue
+                done.append(view)
+                heavy.pause()
         self.reading = None
         self.prewarmed, self.prewarm_seconds = done, time.time() - started
         return done
@@ -1773,10 +1808,29 @@ class WorldWatch:
     def _pass(self, path: Path, mark: tuple, settle_seconds: float,
               superseded: bool = False, began: float | None = None,
               took: dict[str, float] | None = None) -> bool:
-        """Read the save ``mark`` names and publish it (check)."""
-        self.reading = mark
+        """Read the save ``mark`` names and publish it (check).
+
+        The pass is one of the process's heavy jobs and takes its turn among them (heavy.py,
+        #1553). Between two of its parts the turn goes to whoever waits for it, and so it does
+        while the save worker's child parses. What it waited is in the parts as 'heavy turn'."""
+        from . import heavy
+
         began = began or time.time()
         took = {} if took is None else took
+        with heavy.turn(f"{self.me or 'the watch'}'s save pass") as turn:
+            waited = getattr(turn, "waited", 0.0)
+            if waited >= heavy.COUNTED_S:
+                took[HEAVY_PART] = took.get(HEAVY_PART, 0.0) + waited
+            return self._pass_in_turn(path, mark, settle_seconds, superseded, began, took)
+
+    def _pass_in_turn(self, path: Path, mark: tuple, settle_seconds: float, superseded: bool,
+                      began: float, took: dict[str, float]) -> bool:
+        """``_pass`` with the heavy turn taken."""
+        from . import heavy
+
+        if self._older(path, mark):
+            return False
+        self.reading = mark
         at = [time.perf_counter()]
 
         def lap(name: str) -> None:
@@ -1784,6 +1838,12 @@ class WorldWatch:
             now_ = time.perf_counter()
             took[name] = took.get(name, 0.0) + now_ - at[0]
             at[0] = now_
+            # #1553: a part is done and no lock is held: the turn goes to whoever waits for it
+            waited = heavy.pause()
+            if waited >= heavy.COUNTED_S:
+                took[HEAVY_PART] = took.get(HEAVY_PART, 0.0) + waited
+            if waited:
+                at[0] = time.perf_counter()
 
         try:
             from . import save_worker
@@ -1808,6 +1868,8 @@ class WorldWatch:
         if newer is not None:
             lap("a save not built")
             return self._pass(*newer, settle_seconds, superseded=True, began=began, took=took)
+        if self._older(path, mark, world):
+            return False                        # the file was older than its head said
         lap("public")
         # Read once: the public parse and the plugins' text share these bytes.
         data = world.__dict__.pop("_bytes", None)

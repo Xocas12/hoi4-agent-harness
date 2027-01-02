@@ -23,9 +23,10 @@ HEAD_BYTES = 8192
 
 def save_player(path: Path) -> str | None:
     """The ``player=`` tag in a save's header, or None (no file, binary or no such key)."""
+    from ..shared_read import read_shared
+
     try:
-        with open(path, "rb") as handle:
-            head = handle.read(HEAD_BYTES)
+        head = read_shared(Path(path), HEAD_BYTES)       # never in the game's way (#1554)
     except OSError:
         return None
     found = PLAYER.search(head)

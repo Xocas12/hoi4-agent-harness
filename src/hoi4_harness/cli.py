@@ -578,7 +578,9 @@ def cmd_ai_intent(args: argparse.Namespace) -> int:
     if not args.save:
         print("ai-intent: --save PATH is needed", file=sys.stderr)
         return 1
-    text = Path(args.save).read_text(encoding="utf-8", errors="replace")
+    from .shared_read import text_shared
+
+    text = text_shared(Path(args.save))          # a save: never in the game's way (#1554)
     version = AI.save_version(text) or "unknown"
     order = country_order(text)
     if args.calibrate:
@@ -1006,12 +1008,19 @@ def cmd_baked(args: argparse.Namespace) -> int:
         keep_brief(run_dir, args.brief)
     brief = read_brief(run_dir)
     game_log = (user / "logs" / "game.log") if user else None
+    if not getattr(args, "restarted", False):
+        # #908: before any reader opens it; a restarted responder keeps its running game's log
+        from .old_log import set_aside_old_log
+
+        aside = set_aside_old_log(game_log)
+        if aside is not None:
+            print(f"game.log held another game's lines: set aside as {aside.name}", flush=True)
     if user:
         # From here a save must belong to this session's game (world.fits): a stale autosave of
         # another campaign in the folder is never the AI's picture of the world (rehearsal 12-18).
         from . import world as W
 
-        W.begin_campaign(game_log)
+        W.begin_campaign(game_log, start_save=os.environ.get(W.START_SAVE_ENV))
     # The live lines, the own country and the save's world, built once: the plan's read of the
     # newest save is kept for the chat (it takes about two minutes on a 74 MB save).
     from .world_file import TREE_ROOT, begin_tree
@@ -1140,7 +1149,7 @@ def _start_decisions(args, tag, responder, delivery, channel, sight, run_dir, tr
     """The decision desk (decisions.py, #477): the five kinds set to llm are asked of the LLM at
     their decision points and delivered live. None when every kind is game_ai, or without the
     live channel (then the game's AI makes those choices, under the plan's steering)."""
-    from . import decisions
+    from . import decisions, deskcmd
 
     profile = getattr(args, "_profile", None)
     if profile is not None:
@@ -1233,13 +1242,15 @@ def _start_decisions(args, tag, responder, delivery, channel, sight, run_dir, tr
 
     from .home import home_dir
 
+    routes = _command_routes(args, tag, delivery, index, run_dir, user, say, person=person)
     desk = decisions.Desk(tag, settings, ask=ask, ask_bulk=ask_bulk, deliver=delivery.deliver,
                           history=home_dir() / decisions.HISTORY_FILE,
                           index=index, look=look, focus_state=focus_state, bypassed=bypassed,
                           unavailable=unavailable, standing=standing,
                           context=context, run_dir=run_dir, log=say, others=[*llm_tags, person or ""],
-                          routes=_command_routes(args, tag, delivery, index,
-                                                 run_dir, user, say, person=person))
+                          routes=routes)
+    if isinstance(diplomacy := routes.get("diplomacy"), deskcmd.DiplomacyRoute):
+        diplomacy.seeded = desk.diplo.get       # the answers the loaded save holds (#1477)
     numbers = getattr(delivery, "country_numbers", None)
     if numbers is not None:           # one save after a launch, for the country numbers (#1206)
         numbers.fresh = getattr(responder, "fresh_save", None)
@@ -1418,10 +1429,18 @@ def _baked_chat(args, tag, person, player, llm_tags, plan, channel, mod_dir, run
                           profile=profile, base_ai=_base_name(mods),
                           command_dll=_command_link(args, run_dir, user, say) is not None)
     responder.clock_sweep = held.sweep
+    responder.command_gate = getattr(_command_link(args, run_dir, user, say), "gate", None)
     if user is not None:      # every harness save puts a person's own autosave back (#1090)
         from . import save_guard
 
-        save_guard.configure(Path(user) / "save games" / "autosave.hoi4", person=person is not None)
+        # #1557: every save asked for is said in this log with what it was for, and a save
+        # that can wait is not asked for while a country's hold has the game paused. Its own
+        # name: ``link`` is the LiveLink the delivery reads its session from (#1564)
+        cmd_link = _command_link(args, run_dir, user, say)
+        save_guard.configure(Path(user) / "save games" / "autosave.hoi4", person=person is not None,
+                             log=lambda line: say(f"responder {tag}: {line}"),
+                             holds=cmd_link.pid_files[0].parent / "clock" if cmd_link is not None
+                             else None)
     responder.fresh_save = _fresh_save(args, person, run_dir, user, sight, say)     # #1082
     from .responder import GATHER_WAR_ENV, gather_from_env
 
@@ -1728,6 +1747,10 @@ def _clock_setup(args, tag: str, person: str | None, run_dir: Path, user: Path |
     from . import clock as game_clock
     from . import pace as pace_mod
 
+    # #1522: every responder runs at the same thread switch interval, whoever owns the clock
+    # (0.5 ms, the setting of a process that paused, made each waiting thread spin on Windows)
+    game_clock.quick_threads()
+    say(game_clock.threads_line())
     parts = _clock_parts(args, tag, person, run_dir, user, say)
     none = SimpleNamespace(plan=None, tool=None, sweep=None, desk=lambda mark=None: None, game=None,
                            peek=None)
@@ -1778,7 +1801,6 @@ def _clock_setup(args, tag: str, person: str | None, run_dir: Path, user: Path |
                                   os.environ.get(pace_mod.SHARE_ENV, "")})
         say(f"clock: the harness's; {pace.text()} while {tag} decides"
             + (" (only an alert about the country itself)" if mode == pace_mod.OWN_MODE else ""))
-        game_clock.quick_threads()
         plan = pace_mod.PacedHold(game, f"{name}-plan", folder, pace=pace, scope=mode, log=say)
         # The urgent lane's own hold (#761), on the same budget: an urgent alert no rule answers
         # gets a short turn of its own, beside whatever the plan job is doing.
@@ -1789,8 +1811,6 @@ def _clock_setup(args, tag: str, person: str | None, run_dir: Path, user: Path |
             game=game, peek=game_clock.ClockPeek(game, f"{name}-peek", folder, log=say),
             desk=lambda mark=None: None)
     say(f"clock: the harness's; held ({mode}) while {tag} decides")
-    if mode == game_clock.PAUSE:
-        game_clock.quick_threads()         # the pause is posted between this process's other work
     plan = game_clock.ClockHold(game, f"{name}-plan", folder, mode=mode, log=say)
     # A look made while the game is held paused lets it run for the hours it needs (#545).
     peek = game_clock.ClockPeek(game, f"{name}-peek", folder, log=say) if mode == "pause" else None
@@ -2094,12 +2114,20 @@ def _command_routes(args, tag: str, delivery, index, run_dir: Path, user: Path |
                "posted until it is, or until --command-route names diplomacy-unproven") + ")")
         command_routes = getattr(delivery, "command_routes", None)
         if isinstance(command_routes, dict):
-            from . import live_routes, person_requests, send_request
+            from . import likely_answer, live_routes, person_requests, send_request, sent_requests
             from .requestcmd import HeldRequestRoute
 
             sends = send_request.SendRoute(tag, link.channel, autosave, indexes,
                                            unproven=unproven["diplomacy"], log=say)
             routes["diplomacy"].waits = sends.waits
+            # what became of each request sent, by either route (#1475)
+            sends.ledger = routes["diplomacy"].ledger = sent_requests.SENT[tag.upper()] = (
+                sent_requests.SentRequests(tag, autosave.parent, run_dir, save=sends.save_now, log=say))
+            # whether they would agree, before it is sent, and why not, after (#1475)
+            likely_answer.ASK[tag.upper()] = likely_answer.AnswerRoute(
+                tag, lambda order, rule=None: None, link.channel, indexes,
+                unproven=unproven["diplomacy"], log=say).ask
+            sends.ledger.why = lambda country, request: likely_answer.why_not(tag, country, request)
             command_routes[deskcmd.STEER_ORDER] = routes["diplomacy"].carry
             if sends.offers(send_request.ORDER):
                 command_routes[send_request.ORDER] = sends
@@ -2111,6 +2139,7 @@ def _command_routes(args, tag: str, delivery, index, run_dir: Path, user: Path |
                                         autosave=autosave, unproven=unproven["diplomacy"], log=say)
             if all(requests._usable(name) for name in requests.needed):
                 routes["diplomacy"].requests = requests
+                requests.ahead = routes["diplomacy"].answer_to      # its standing answers (#1477)
                 command_routes[person_requests.ORDER] = requests
                 person_requests.ROUTED.add(tag.upper())
                 if person:
@@ -2181,6 +2210,9 @@ def _command_routes(args, tag: str, delivery, index, run_dir: Path, user: Path |
             # #1120, #1218: the LLM runs this country's raids, so the game's raid AI is held for
             # it (the hold's layout is confirmed; a lease the DLL lets lapse by itself)
             deskcmd.RAID_HOLDS[tag.upper()] = route.keep_hold
+            deskcmd.RAID_WARNS[tag.upper()] = route.read_saves     # #1502: each newest save
+            deskcmd.RAID_SWEEPS[tag.upper()] = route.sweep         # W1b: daily, its own thread
+            projects_raids.SAVE_FED.add(tag.upper())                 # #1502 W1: its own save read
             live_routes.carry_by_command(deskcmd.RAID_ORDERS)
             say("decisions: plan_raid, launch_raid, cancel_raid, set_raid_risk and "
                 "set_raid_auto_launch go through the command route "

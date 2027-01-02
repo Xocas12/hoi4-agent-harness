@@ -99,11 +99,12 @@ def test_612_a_build_does_not_wait_for_a_read_in_progress(game):
     holding, release = threading.Event(), threading.Event()
 
     def reading():
+        # A read holds the lock for its parse; the new picture goes in at its end, under the
+        # looks' guard (world.WorldObserver._refresh). #1517: the build copies the picture held
+        # meanwhile instead of skipping the copy, so a read under way costs it nothing.
         with observer._refresh_lock:
-            observer.world = None                                 # half way through a read
             holding.set()
             release.wait(30)
-            observer.world = old
 
     worker = threading.Thread(target=reading)
     worker.start()

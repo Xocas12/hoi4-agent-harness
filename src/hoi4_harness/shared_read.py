@@ -61,7 +61,30 @@ def read_shared(path: Path, limit: int | None = None) -> bytes:
             parts.append(part)
 
 
+def open_text_shared(path: Path, encoding: str = "utf-8", errors: str = "replace"):
+    """Python's ``open(path, encoding=..., errors=...)`` for reading, line ends made ``\\n`` as
+    it makes them, through a shared handle (#1554)."""
+    import io
+
+    return io.TextIOWrapper(io.BufferedReader(open_shared(path)), encoding=encoding, errors=errors)
+
+
+def text_shared(path: Path, encoding: str = "utf-8", errors: str = "replace") -> str:
+    """``Path(path).read_text(encoding=..., errors=...)`` through a shared handle (#1554): for a
+    tool that reads a save for itself. A responder's readers take the text the process shares
+    (adapters.savegame.opened_text)."""
+    with open_text_shared(path, encoding, errors) as handle:
+        return handle.read()
+
+
 def copy_shared(src: Path, dst: Path) -> None:
-    """``src`` copied to ``dst`` (created or truncated), the source read through a shared handle."""
+    """``src`` copied to ``dst`` (created or truncated), the source read through a shared handle.
+    Refused, as shutil.copyfile refuses it, when the two are one file."""
+    try:
+        same = os.path.samefile(src, dst)
+    except OSError:
+        same = False
+    if same:
+        raise shutil.SameFileError(f"{str(src)!r} and {str(dst)!r} are the same file")
     with open_shared(src) as fin, open(dst, "wb") as fout:
         shutil.copyfileobj(fin, fout, CHUNK)

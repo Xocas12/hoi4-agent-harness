@@ -228,14 +228,28 @@ def _empty_of(ctx) -> tuple[set[str], str] | None:
     text = getattr(ctx, "save_text", "") if ctx is not None else ""
     if not text:
         return None
+    from . import readings
     from .adapters.savegame import save_date
     from .air_navy import save_date as raw_date
 
+    index, me, unplaced = getattr(ctx, "index", None), (ctx.tag or "").upper(), []
+
+    def read() -> set[str]:
+        try:
+            got = armies(_scan_of_text(text), index, me)
+        except Exception:  # noqa: BLE001 - a save this reader cannot place says nothing
+            unplaced.append(True)
+            raise
+        return set(empty_plans(got))
+
     try:
-        got = armies(_scan_of_text(text), getattr(ctx, "index", None), (ctx.tag or "").upper())
-    except Exception:  # noqa: BLE001 - a save this reader cannot place says nothing
-        return None
-    return set(empty_plans(got)), save_date(raw_date(text)) or ""
+        # a save's reading is kept until the save after it has been compared (readings.kept)
+        empty = readings.kept(text, "armies_view.empty_plans", read, me, objects=(index,))
+    except Exception:
+        if unplaced:
+            return None
+        raise
+    return empty, save_date(raw_date(text)) or ""
 
 
 def detect_empty_plans(prev_ctx, ctx) -> list:

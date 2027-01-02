@@ -57,6 +57,7 @@ class Counts:
         self.own, self.files, self.reads, self.seen = 0, 0, 0, []
         observe_file, read_text = Ledger.observe_file, Path.read_text
         read, observe = industry_save.read, Ledger.observe
+        opened_text = sg.opened_text
         counts = self
 
         def counted_file(led, path):
@@ -66,6 +67,11 @@ class Counts:
         def counted_text(path, *args, **kwargs):
             counts.files += path.suffix == ".hoi4"
             return read_text(path, *args, **kwargs)
+
+        def counted_opened(path):
+            # #1553: the ledger's own read of a save file is the process's shared text of it
+            counts.files += Path(path).suffix == ".hoi4"
+            return opened_text(path)
 
         def counted_read(*args, **kwargs):
             counts.reads += 1
@@ -77,6 +83,7 @@ class Counts:
 
         monkeypatch.setattr(Ledger, "observe_file", counted_file)
         monkeypatch.setattr(Path, "read_text", counted_text)
+        monkeypatch.setattr(sg, "opened_text", counted_opened)
         monkeypatch.setattr(industry_save, "read", counted_read)
         monkeypatch.setattr(Ledger, "observe", counted_observe)
 
@@ -105,7 +112,13 @@ def ledger(tmp_path, watch=None, tag="SWE", folder=None, **kwargs) -> Ledger:
 
 def look(led) -> list:
     """One look for a new save, as the responder's loop makes one when the wait between looks
-    is over, with the read it starts (if any) waited for: the alerts of that read."""
+    is over, with the read it starts (if any) waited for: the alerts of that read. A look is
+    at a later reading of the clock than the one before it, as two of the loop's are (the
+    ledger orders the saves it waits for by that reading, and Windows' clock moves in steps of
+    15.6 ms: two looks of this test 14 ms apart had the same one in one run of ten)."""
+    tick = time.monotonic()
+    while time.monotonic() == tick:
+        time.sleep(0.001)
     led._save_at = float("-inf")
     led.poll()
     if led._save_thread is not None:

@@ -98,6 +98,8 @@ int main(int argc, char **argv) {
     /* 6: a valid command posts, its reason (a tooltip) freed and not acked */
     run(6, 1, "#~ some tooltip text that is long");
     CHECK(g_posts == 1 && g_dtors == 5 && g_frees == g_allocs && g_bad_frees == 0);
+    /* 7: a colour code whose marker is a control byte (G3REQ's likely-answer reasons) */
+    run(7, 0, "#~ -1 \x11YArgentinean\x11! opinion of \x11YColombia\x11!\nnext");
     fclose(g_log);
     printf("ok %d allocs %d\n", g_checks, g_allocs);
     return 0;

@@ -710,13 +710,18 @@ class Ledger:
         return out
 
     def observe_file(self, path: Path) -> list[alerts_mod.Alert]:
-        from . import industry_save
+        from . import heavy, industry_save
+        from .adapters import savegame as sg
         from .prodcmd import whole
 
-        text = Path(path).read_text(encoding="utf-8", errors="replace")
-        if not text.startswith("HOI4txt") or not whole(text):
-            return []
-        return self.observe(industry_save.read(text, self.tag))
+        # #1553: one heavy job of the process at a time, and the text every reader of this
+        # save shares, read through a shared handle (#1554)
+        with heavy.turn(f"{self.tag}'s production ledger's read of a save"):
+            text = sg.opened_text(Path(path))
+            if not text.startswith("HOI4txt") or not whole(text):
+                return []
+            industry = industry_save.read(text, self.tag)
+        return self.observe(industry)
 
     def _held(self) -> tuple | None:
         if self.held_fn is None:

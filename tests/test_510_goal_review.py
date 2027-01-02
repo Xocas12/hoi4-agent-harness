@@ -177,6 +177,7 @@ def test_510_c_every_months_repeats_and_a_planning_turn_without_a_review_is_unto
 
 
 def test_510_c_a_condition_review_is_judged_by_the_live_rules_and_fires_once(tmp_path, monkeypatch):
+    from test_349_live_rules import judged
     from test_349_queue import Sess
 
     _w, r, news = _responder(tmp_path, monkeypatch, _keep)
@@ -190,15 +191,15 @@ def test_510_c_a_condition_review_is_judged_by_the_live_rules_and_fires_once(tmp
     rid = goal_review.RULE_PREFIX + "war"
     assert r.live_rules.held(rid)
     r.live_rules.on_batch({"stamp": (1937, 2, 1, 3), "numbers": {"stab": 40}})
-    r.tick()
+    judged(r)
     assert r._job is None
     r.live_rules.on_batch({"stamp": (1937, 2, 2, 3), "numbers": {"stab": 70}})
-    r.tick()
+    judged(r)
     assert r._job is not None and [x["id"] for x in r._job.reviews] == ["war"]
     assert len(r.delivery.queue) == 0                # it sends no order
     r.run_pending_job()
     r.live_rules.on_batch({"stamp": (1937, 2, 3, 3), "numbers": {"stab": 80}})
-    r.tick()
+    judged(r)
     assert r._job is None and not r.live_rules.held(rid) and "war" not in r.reviews.scheduled
     # a condition outside the vocabulary is refused
     assert r.plan_host.call("schedule_goal_review", {"id": "y", "note": "n",

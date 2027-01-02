@@ -294,7 +294,16 @@ def detect_save(prev_ctx, ctx) -> list:
         return []
     if save_text_of(prev_ctx) == save_text_of(ctx):
         return []
-    return compare(snapshot(prev_ctx), snapshot(ctx), str(ctx.tag).upper(), _enemies(ctx))
+    return compare(_kept_snapshot(prev_ctx), _kept_snapshot(ctx), str(ctx.tag).upper(), _enemies(ctx))
+
+
+def _kept_snapshot(ctx) -> dict:
+    """``snapshot`` for the detector: a save's is kept until the save after it has been compared
+    (readings.kept), by the country and the game's index it was read with."""
+    from . import readings
+
+    return readings.kept(save_text_of(ctx), "spy_page.snapshot", lambda: snapshot(ctx),
+                         str(ctx.tag).upper(), objects=(getattr(ctx, "index", None),))
 
 
 # The mod's lines (llm_bridge_spy.txt, llm_bridge_spy_on_actions.txt): severity by kind.

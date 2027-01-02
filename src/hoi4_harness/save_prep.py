@@ -21,9 +21,10 @@ from __future__ import annotations
 
 import os
 import re
-import shutil
 import time
 from pathlib import Path
+
+from .shared_read import copy_shared, open_text_shared, read_shared
 
 HEADER_BYTES = 8192
 #: How far in the game rules (``gameplaysettings``) are looked for: after the global flags,
@@ -79,7 +80,7 @@ def header(text: str) -> dict[str, str]:
 
 
 def read_text_save(path: Path) -> str:
-    raw = Path(path).read_bytes()
+    raw = read_shared(Path(path))                # a save: never in the game's way (#1554)
     if not raw.startswith(TEXT_MAGIC.encode()):
         raise SaveRefused(f"{Path(path).name} is not a text save (it starts {raw[:7]!r}); "
                           "save with save_as_binary=no in settings.txt")
@@ -97,7 +98,7 @@ def prepare(source: Path, target: Path, *, historical: bool | None = None, seed:
     if historical is None and seed is None:
         read_text_save(source)                     # refuse a binary or ironman save all the same
         target.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copyfile(source, target)
+        copy_shared(source, target)
     else:
         text = read_text_save(source)
         if historical is not None:
@@ -110,5 +111,5 @@ def prepare(source: Path, target: Path, *, historical: bool | None = None, seed:
         os.replace(tmp, target)
     now = clock()
     os.utime(target, (now, now))
-    with open(target, encoding="utf-8", errors="replace") as fh:
+    with open_text_shared(target) as fh:
         return header(fh.read(HEAD_SCAN) + "\n")

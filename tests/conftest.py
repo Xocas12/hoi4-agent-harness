@@ -107,12 +107,13 @@ GENCACHE = __import__("os").environ["HOI4_GENCACHE_DIR"]
 
 #: What ``cli._command_routes`` registers for the process: module, then its dicts and sets.
 _COMMAND_REGISTRIES = {
-    "deskcmd": ("RAID_HOLDS", "AI_FILTERS", "REQUEST_HOLDS"),
+    "deskcmd": ("RAID_HOLDS", "AI_FILTERS", "REQUEST_HOLDS", "RAID_WARNS", "RAID_SWEEPS"),
     "live_routes": ("_COMMAND", "_REPLACED"),
     "send_request": ("ROUTED",),
     "person_requests": ("ROUTED", "PERSON"),
     "projectcmd": ("ROUTES",),
-    "projects_raids": ("ROUTED", "ODDS", "REACH"),
+    # HELD: a lease test's raid AI hold told test_1023's raids view the AI was held (#1502)
+    "projects_raids": ("ROUTED", "ODDS", "REACH", "HELD", "SAVE_FED"),
     "linecmd": ("ROUTES",),
     "templatecmd": ("ROUTES",),
     "tradecmd": ("ROUTES",),
@@ -200,6 +201,23 @@ def _save_guard_late_watchers():
     from hoi4_harness import save_guard
 
     save_guard.stop_late()
+
+
+@pytest.fixture(autouse=True)
+def _tree_pages_in_the_build(monkeypatch):
+    """A play session renders the world pages on a thread of their own (#1492). Tests build a
+    session's tree and read its pages at once: there they render inside the build, as before.
+    tests/test_1492_pages_after.py runs the thread itself."""
+    monkeypatch.setenv("HOI4_TREE_PAGES", "now")
+
+
+@pytest.fixture(autouse=True)
+def _a_tick_waits_for_its_tree_pass(monkeypatch):
+    """A responder's tick waits at most a second for the tree pass it starts (#1526); a slower
+    pass goes on in its own thread. In the tests a pass is a stand-in's, and a tick is waited for
+    until it has the pass's alerts, as before: a busy runner never turns a quick pass into a late
+    one. tests/test_1526_tick_off_the_pass.py sets the real bound."""
+    monkeypatch.setattr("hoi4_harness.responder.TREE_TICK_S", 30.0, raising=False)
 
 
 @pytest.fixture(autouse=True)
@@ -407,3 +425,15 @@ def _no_sight_reading_left_over():
     foe_sight.clear()
     yield
     foe_sight.clear()
+
+
+@pytest.fixture(autouse=True)
+def _heavy_turns_of_its_own():
+    """#1553: a process's heavy jobs take turns (heavy.py), and the turn is process-wide. Each
+    test has its own: a turn that a thread of an earlier test still holds, or a line it left,
+    never makes this test's jobs wait for it."""
+    from hoi4_harness import heavy
+
+    before, heavy.TURNS = heavy.TURNS, heavy.Turns()
+    yield
+    heavy.TURNS = before

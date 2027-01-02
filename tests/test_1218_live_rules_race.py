@@ -150,7 +150,8 @@ def test_357_a_probe_ack_kicks_the_responder_and_fires_off_the_ack_thread(tmp_pa
     assert len(d.queue) == queued + 1               # fired by the judge thread, no tick needed
     assert sent_from == ["live-rules-GER"]          # not on the ack thread (the caller here)
     r.live_rules.on_batch({"stamp": (1940, 10, 1, 4), "evts": ["21"]})
-    r.tick()
+    from test_349_live_rules import judged
+    judged(r)
     assert len(d.queue) == queued + 1               # and only once
 
 

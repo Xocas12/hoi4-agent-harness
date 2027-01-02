@@ -40,11 +40,19 @@ then all the saves the game writes, and every one stops the game for as long as 
 write (#1455: four countries' wing and fleet reads took three quarters of the wall time). So
 they share (``_unattended``): one save at a time, each written down with the moment just before
 its post, and a request takes the newest one when that moment is after the moment the request
-needs (:class:`Need`), instead of asking for another. The wing and fleet reads are spaced on
-top: ``BURST`` in a row, then one every ``HOI4_SAVE_EVERY_S`` seconds, every harness save
-counted; never while the process holds the game clock. ``HOI4_SAVE_EVERY_S=0``: every request
-posts its own save straight through, as before. A process that never configured the guard counts
-a person as playing (the safe side), and with a person nothing is shared or spaced.
+needs (:class:`Need`), instead of asking for another. A request that can wait (``spaced``:
+the read-back of an order, the standing orders' check) asks for one no sooner than
+``HOI4_SAVE_EVERY_S`` seconds after the last save was written, whoever asked for it and also
+when the game wrote it by itself, and never while a hold has the game paused for a decision
+(#1557). It waits without a lock, and gives up with a reason when its own wait is over first:
+it never asks early. A request that cannot wait (the read before an order) is never held back.
+``HOI4_SAVE_EVERY_S=0``: every request posts its own save straight through, as before. A
+process that never configured the guard counts a person as playing (the safe side), and with a
+person nothing is shared or spaced.
+
+Every save asked for, and every request served by a save another one asked for, is said to the
+session's log with its purpose (``why``, which names the country), so a run's saves can be
+counted by what they were for.
 
 These routes do not share #1082's one-save-a-week limit: tactical micro and the command routes
 need a save of now to give their orders, and each already spaces its own asks (micro at most one
@@ -90,14 +98,27 @@ class Saved:
     #: None when no save was written (or ``wait=False``: it is still being written)
     path: Path | None = None
     why: str = ""
+    #: nobody playing: who asked for the save this request was given, and when (:func:`serves`)
+    mark: tuple | None = None
+    #: no save was asked for because this request can wait and its own wait ended first
+    #: (``why`` says for what): not a failure, the next try may be served
+    waiting: bool = False
 
 
-def configure(autosave: Path | None, *, person: bool) -> None:
+def configure(autosave: Path | None, *, person: bool, log: Callable[[str], None] | None = None,
+              holds: Path | None = None) -> None:
     """Set at start by the session (cli, clock.for_session): where the autosave is and whether a
-    person plays. Settles what an earlier run left held, and again at the session's end."""
+    person plays. Settles what an earlier run left held, and again at the session's end.
+    ``log``: where the saves asked for and shared are said (#1557). ``holds``: the session's
+    folder of clock holds; a request that can wait asks for no save while one of them has the
+    game paused for a decision. Each is kept when a later call gives none."""
     with _LOCK:
         _CONFIG["autosave"] = Path(autosave) if autosave else None
         _CONFIG["person"] = bool(person)
+        if log is not None:
+            _CONFIG["log"] = log
+        if holds is not None:
+            _CONFIG["holds"] = Path(holds)
         if not _EXIT:
             _EXIT.append(atexit.register(_at_exit))
     if autosave:
@@ -459,10 +480,11 @@ def recover(autosave: Path, sleep: Callable[[float], None] = time.sleep,
 
 # --- nobody playing: one save for every request it can serve (#1455) -------------------------------
 
-#: Seconds between the saves that spaced requests (the wing and fleet reads) ask the game for,
-#: once BURST went out in a row; every harness save counts. 0: each request posts its own save,
-#: exactly as before #1455.
-EVERY_ENV, EVERY_S, BURST = "HOI4_SAVE_EVERY_S", 20.0, 3
+#: Seconds from the last save's writing to the next save a request that can wait asks the game
+#: for (#1557); every harness save counts, and the game's own. 0: each request posts its own
+#: save, exactly as before #1455. (20 s, three in a row first, until #1557: a four-country run
+#: asked for 68 saves in 30 minutes, each of them a stop of about 8 s.)
+EVERY_ENV, EVERY_S = "HOI4_SAVE_EVERY_S", 60.0
 #: The read before an order takes a save asked for at most this long ago (:func:`since_post`).
 FRESH_S = 30.0
 #: A save whose writing has not begun this long after it was asked for is given up by the requests
@@ -556,14 +578,22 @@ def since_post(fresh_s: float = FRESH_S) -> Need:
     return Need(last.tick, last.wall, last.mono, fresh)
 
 
-def _holding() -> bool:
-    """Whether this process holds the game clock now (a decision the game waits for)."""
-    try:
-        from .clock import holding_here
+def after(moment: Need | None, fresh_s: float) -> Need:
+    """After ``moment`` (any time, when None) and asked for at most ``fresh_s`` seconds ago:
+    what a read passes that may be placed by the newest save when that one is new enough
+    (#1557: the read before a wing or fleet order)."""
+    fresh = _WALL() - fresh_s
+    if moment is None:
+        return Need(0, float("-inf"), float("-inf"), fresh)
+    return Need(moment.tick, moment.wall, moment.mono, fresh)
 
-        return holding_here()
-    except Exception:  # noqa: BLE001 - a guess at worst: the request is spaced like any other
-        return False
+
+def shared_age(saved: Saved) -> float | None:
+    """Seconds since the save ``saved`` was read from was asked for, when another request asked
+    for it; None when it is this request's own."""
+    if not isinstance(saved.ack, Shared):
+        return None
+    return max(0.0, _WALL() - saved.ack.asked)
 
 
 def _asked(record: Path, sleep) -> dict | None:
@@ -574,7 +604,7 @@ def _asked(record: Path, sleep) -> dict | None:
     try:
         before = info.get("before")
         return {"who": str(info["who"]), "tick": int(info["tick"]), "wall": float(info["wall"]),
-                "mono": float(info["mono"]), "tat": float(info.get("tat") or 0.0),
+                "mono": float(info["mono"]), "why": str(info.get("why") or ""),
                 "before": (int(before[0]), int(before[1])) if before else None}
     except (KeyError, IndexError, TypeError, ValueError):
         return None
@@ -587,6 +617,50 @@ def _serves(info: dict, need: Need) -> bool:
     if info["who"] == _ME.who:
         return info["tick"] > need.tick
     return info["wall"] > need.wall and info["mono"] > need.mono
+
+
+def serves(saved: Saved, need: Need) -> bool:
+    """Whether the save ``saved`` was read from was asked for after ``need``. False when it is
+    not known who asked for it (a person's game, a save nobody waited for)."""
+    m = saved.mark
+    return m is not None and _serves({"who": m[0], "tick": m[1], "wall": m[2], "mono": m[3]}, need)
+
+
+def _say(line: str) -> None:
+    log = _CONFIG.get("log")
+    if log is None:
+        return
+    try:
+        log(line)
+    except Exception:  # noqa: BLE001 - a line for the log is never a reason to lose a save
+        pass
+
+
+def _paused() -> bool:
+    """Whether a hold has the game stopped or slowed for a decision now: one of this process
+    (from its begin to its end, its orders going out included), or one of another country's
+    responder that is deciding (the session's folder of holds, ``configure(holds=...)``)."""
+    try:
+        from .clock import holding_here, thinking
+
+        if holding_here():
+            return True
+        folder = _CONFIG.get("holds")
+        return folder is not None and thinking(folder)
+    except Exception:  # noqa: BLE001 - a guess at worst: the request waits for the gap alone
+        return False
+
+
+def _due(info: dict | None, autosave: Path, gap: float) -> float:
+    """The wall time from which a request that can wait may ask for a save: ``gap`` after the
+    last one was asked for by any harness process and after the autosave was last written,
+    whoever wrote it (the game's own autosave counts). A time from the future says nothing (a
+    wall clock set back never holds a save off for longer than the gap)."""
+    last = info["wall"] if info is not None and info["wall"] <= _WALL() + 5.0 else float("-inf")
+    stamp = _stamp(autosave)
+    if stamp is not None and stamp[0] / 1e9 <= _WALL() + 5.0:
+        last = max(last, stamp[0] / 1e9)
+    return last + gap
 
 
 def _given_up(asked: float) -> bool:
@@ -641,12 +715,11 @@ def _unsent(exc: BaseException | None) -> bool:
     return False
 
 
-def _note(record: Path, mark: Need, before, last: dict | None, gap: float, sleep) -> None:
-    """Write down the save just asked for: by whom, when, the autosave's stamp before it, and
-    when the next spaced request may ask (``tat``: never more than BURST saves ahead)."""
-    tat = min(max(last["tat"] if last is not None else 0.0, mark.wall) + gap, mark.wall + BURST * gap)
+def _note(record: Path, mark: Need, before, why: str, sleep) -> None:
+    """Write down the save just asked for: by whom, when, what for, and the autosave's stamp
+    before it."""
     info = {"who": _ME.who, "tick": mark.tick, "wall": mark.wall, "mono": mark.mono,
-            "before": list(before) if before is not None else None, "tat": tat}
+            "before": list(before) if before is not None else None, "why": why}
     tmp = record.with_name(f"{record.name}.{os.getpid()}.{threading.get_ident()}.tmp")
     try:
         tmp.write_text(json.dumps(info), encoding="utf-8")
@@ -657,17 +730,19 @@ def _note(record: Path, mark: Need, before, last: dict | None, gap: float, sleep
 
 
 def _unattended(post: Callable[[], object], autosave: Path, *, wait: bool, wait_s: float, clock,
-                sleep, need: Need | None, spaced: bool) -> Saved:
+                sleep, need: Need | None, spaced: bool, why: str = "") -> Saved:
     """Nobody plays (#1455). One save at a time: the next is asked for only once the one before
     it is written, so the write a request waits for is the one it asked for, never an earlier
     one. Each is written down (``ASKED_NAME``, in the saves folder) with the moment just before
     its post, and a request takes the newest one when that moment is after ``need`` (now, when
-    none is given). ``spaced`` requests wait their turn: one interval at most, never more than
-    half of ``wait_s``, and not while this process holds the game clock. A request that does not
-    wait takes the save that is on its way. Never longer than ``wait_s`` in all."""
+    none is given). A ``spaced`` request can wait (#1557): it asks no sooner than the gap after
+    the last save's writing and not while a hold has the game paused, holds no lock while it
+    waits, and comes back with nothing and the reason when ``wait_s`` is over first. A request
+    that does not wait takes the save that is on its way. Never longer than ``wait_s`` in all."""
     need = need if need is not None else now()
     gap, record = every(), autosave.parent / ASKED_NAME
-    end, began, turn = clock() + wait_s, _MONO(), min(gap, wait_s / 2)
+    end, began = clock() + wait_s, _MONO()
+    what = why or "a request that gave no purpose"
     lost = None                                  # the save this request gave up waiting for
     while True:
         info = _asked(record, sleep)
@@ -676,12 +751,17 @@ def _unattended(post: Callable[[], object], autosave: Path, *, wait: bool, wait_
         if info is not None and (begun or coming) and _serves(info, need) \
                 and (info["who"], info["tick"]) != lost:
             ack = Shared(info["wall"])           # asked for after the moment needed: this one's too
+            mark = (info["who"], info["tick"], info["wall"], info["mono"])
+            theirs = info["why"] or "a request that gave no purpose"
             if not wait:
-                return Saved(ack, None)
+                _say(f"save shared: {what} takes the one on its way, asked for {theirs}")
+                return Saved(ack, None, mark=mark)
             if _lands(autosave, info["before"], info["wall"], end - clock(), clock, sleep, mine=False):
-                return Saved(ack, autosave)
+                _say(f"save shared: {what} takes the one asked for {max(0.0, _WALL() - info['wall']):.0f} s "
+                     f"ago for {theirs}")
+                return Saved(ack, autosave, mark=mark)
             if clock() >= end:
-                return Saved(ack, None)
+                return Saved(ack, None, mark=mark)
             lost = info["who"], info["tick"]     # never written: asked for again below
             continue
         if coming:
@@ -691,10 +771,14 @@ def _unattended(post: Callable[[], object], autosave: Path, *, wait: bool, wait_
                 return Saved(None, None, "another harness save is still being written")
             sleep(0.5)                           # asked for before the moment needed: after it
             continue
-        if spaced and wait and gap > 0:
-            due = (info["tat"] if info is not None else 0.0) - (BURST - 1) * gap
-            if _WALL() < due and _MONO() - began < turn and not _holding():
-                sleep(min(0.5, max(0.05, due - _WALL()), max(0.05, turn - (_MONO() - began))))
+        if spaced and gap > 0:
+            left = _due(info, autosave, gap) - _WALL()
+            held = "a hold has the game paused for a decision" if _paused() else ""
+            if held or left > 0:
+                if not wait or clock() >= end:
+                    return Saved(None, None, "no save was asked for yet: " + (
+                        held or f"the last one was written less than {gap:.0f} s ago"), waiting=True)
+                sleep(min(0.5, max(0.05, left)) if not held else 0.5)
                 continue
         lock = _take(autosave.parent, min(1.0, max(0.0, end - clock())) if wait else NO_WAIT_LOCK_S,
                      clock, sleep)
@@ -713,22 +797,28 @@ def _unattended(post: Callable[[], object], autosave: Path, *, wait: bool, wait_
                 if clock() >= end:
                     return Saved(None, None, "another harness save is still being written")
                 continue
+            last = _due(info, autosave, 0.0)
             mark = _tick()
             try:
                 ack = post()
             except BaseException as exc:
                 if not _unsent(exc):
-                    _note(record, mark, before, info, gap, sleep)
+                    _note(record, mark, before, why, sleep)
                 raise
             if not _ok(ack):
                 return Saved(ack, None, "the game did not take the save request")
-            _note(record, mark, before, info, gap, sleep)
+            _note(record, mark, before, why, sleep)
         finally:
             _unlink(lock)
+        _say(f"save asked for: {what} (" + (
+            f"it could wait, and did for {_MONO() - began:.0f} s" if spaced and gap > 0 else "at once") + (
+            f"; the last one was written {max(0.0, mark.wall - last):.0f} s ago)" if last > float("-inf")
+            else "; the first in this folder)"))
+        mine = (_ME.who, mark.tick, mark.wall, mark.mono)
         if not wait:
-            return Saved(ack, None)
+            return Saved(ack, None, mark=mine)
         written = _lands(autosave, before, mark.wall, end - clock(), clock, sleep, mine=True)
-        return Saved(ack, autosave if written else None)
+        return Saved(ack, autosave if written else None, mark=mine)
 
 
 # --- the one path -----------------------------------------------------------------------------------
@@ -736,25 +826,31 @@ def _unattended(post: Callable[[], object], autosave: Path, *, wait: bool, wait_
 def guarded(post: Callable[[], object], *, autosave: Path | None = None, person: bool | None = None,
             wait: bool = True, wait_s: float = WAIT_S, clock: Callable[[], float] = time.monotonic,
             sleep: Callable[[float], None] = time.sleep, keep: Path | None = None,
-            need: Need | None = None, spaced: bool = False) -> Saved:
+            need: Need | None = None, spaced: bool = False, why: str = "") -> Saved:
     """Post a save (``post()`` returns the ack) the safe way. ``wait``: until it is whole, and the
     path to read it from; else the rest runs on a thread and the path is None. With nobody
     playing (#1455): ``need`` is the moment the save must have been asked for after (now, when
     none is given), a save another request asked for since then serves (its ack is a
-    :class:`Shared`), and a ``spaced`` request waits its turn."""
+    :class:`Shared`), and a ``spaced`` request is one that can wait for the gap (#1557: it
+    never asks early, and says why when it comes back with nothing). ``why``: what the save is
+    for, with the country ("GER's read before a wing order"), for the log."""
     autosave = Path(autosave) if autosave else _CONFIG["autosave"]
     person = _CONFIG["person"] if person is None else bool(person)
     # no saves folder yet: no autosave of the person's to lose (and nowhere for the lock)
     if autosave is None or not person or not autosave.parent.is_dir():
         if autosave is not None and not person and autosave.parent.is_dir() and every() > 0:
             return _unattended(post, autosave, wait=wait, wait_s=wait_s, clock=clock, sleep=sleep,
-                               need=need, spaced=spaced)
+                               need=need, spaced=spaced, why=why)
         if not wait or autosave is None:
-            return Saved(post(), None)
+            ack = post()
+            if _ok(ack):
+                _say(f"save asked for: {why or 'a request that gave no purpose'} (at once, not waited for)")
+            return Saved(ack, None)
         before = _stamp(autosave)
         ack = post()
         if not _ok(ack):
             return Saved(ack, None, "the game did not take the save request")
+        _say(f"save asked for: {why or 'a request that gave no purpose'} (at once)")
         return Saved(ack, autosave if _written(autosave, before, wait_s, clock, sleep) else None)
 
     keep = Path(keep) if keep else autosave.parent / KEEP_NAME
@@ -788,6 +884,8 @@ def guarded(post: Callable[[], object], *, autosave: Path | None = None, person:
         _unlink(record)
         _unlink(lock)
         return Saved(ack, None, "the game did not take the save request")
+    _say(f"save asked for: {why or 'a request that gave no purpose'} (a person plays: a save of its own, "
+         "and their autosave is put back)")
 
     def take_ours() -> Path:
         ours = _stamp(autosave)

@@ -62,9 +62,13 @@ def test_1467_the_gate_save_pickers_skip_the_file_being_written():
 
 
 def test_1467_the_request_watcher_reads_through_a_shared_handle():
-    text = (SRC / "requestcmd.py").read_text(encoding="utf-8")
-    body = text[text.index("def _newer_save"):text.index("def _missed")]
-    assert "read_text(" not in body and "read_shared(path)" in body
+    watcher = (SRC / "requestcmd.py").read_text(encoding="utf-8")
+    assert "fresh_save.read_newer(" in watcher[watcher.index("def _newer_save"):watcher.index("def _missed")]
+    text = (SRC / "fresh_save.py").read_text(encoding="utf-8")
+    body = text[text.index("def read_newer"):text.index("class FreshSave")]
+    # #1553: the text every reader of that save shares, which is read through the shared opener
+    # (the test below, and tests/test_1554_shared_save_reads.py at the reader's own call)
+    assert "read_text(" not in body and "loose_text(path)" in body
 
 
 def test_1467_every_save_reader_opens_through_the_shared_opener(tmp_path, monkeypatch):
@@ -84,6 +88,8 @@ def test_1467_every_save_reader_opens_through_the_shared_opener(tmp_path, monkey
     monkeypatch.setattr(shared_read, "open_shared", opener)
     readers = {
         "save_bytes": lambda: savegame.save_bytes(save),
+        "loose_text": lambda: savegame.loose_text(save),
+        "opened_text": lambda: savegame.opened_text(save),
         "world._head": lambda: world._head(save),
         "save_is_ironman": lambda: memchannel.save_is_ironman(save),
         "file_date": lambda: fresh_save.file_date(save),

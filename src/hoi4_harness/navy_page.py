@@ -236,7 +236,14 @@ def _snap(ctx) -> dict | None:
     text = getattr(ctx, "save_text", "") if ctx is not None else ""
     if not text:
         return None
-    return snapshot(text, (ctx.tag or "").upper(), _world(ctx), getattr(ctx, "index", None))
+    from . import readings
+
+    me, world, index = (ctx.tag or "").upper(), _world(ctx), getattr(ctx, "index", None)
+    # A save's snapshot is kept until the save after it has been compared (readings.kept). The
+    # sides are this build's world's (the log can begin or end a war), so they go in by value.
+    friends, foes = AN.sides(world, me)
+    return readings.kept(text, "navy_page.snapshot", lambda: snapshot(text, me, world, index),
+                         me, frozenset(friends), frozenset(foes), objects=(index,))
 
 
 def detect(prev_ctx, ctx) -> list:

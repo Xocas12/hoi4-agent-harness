@@ -67,17 +67,21 @@ def make(texts=(), **kw):
     r = deskcmd.AirNavyRoute("GER", lambda order, rule=None: SimpleNamespace(ok=True),
                              lambda: game, Path("x"), lambda: {"GER": 5}, None,
                              unproven=("air", "navy"), filtered=("air", "navy"),
-                             clock=lambda: t[0], sleep=lambda s: None, **kw)
+                             clock=lambda: t[0], sleep=lambda s: None,
+                             **{"hold_deploys": False, **kw})   # the units alone (#1473 has its own)
     reads = iter(texts)
     r._save = lambda channel: next(reads)          # noqa: SLF001 - the save the game would write
     return r, game, t
 
 
 def ordered(texts=(), **kw):
-    """The same, after the LLM put wing 28 on interception and a pass saw the order in force."""
-    r, game, t = make([save(), save(mission=4), save(mission=4), *texts], keep_every_s=0, **kw)
-    assert "the next save shows it" in r(INTERCEPT).text
-    assert r.keep() == [] and r.book.text() == ["wing(s) [28] on interception: holding"]
+    """The same, after the LLM put wing 28 on interception and a pass read the order back from
+    the next save and saw it in force (#1557: the pass reads an order back, its answer does not
+    wait for the save)."""
+    r, game, t = make([save(), save(mission=4), *texts], keep_every_s=0, **kw)
+    assert "it is read back from the next save" in r(INTERCEPT).text
+    assert r.keep() == ["wing_order wing(s) [28] on interception: the save of 1941.6.1.12 shows it"]
+    assert r.take_news() == [] and r.book.text() == ["wing(s) [28] on interception: holding"]
     r.book.claims[("wing", 28, "mission")].posted_hour -= 200       # an AI cycle and more ago
     return r, game, t
 
@@ -333,7 +337,7 @@ def test_1459_the_planning_prompt_says_what_the_ai_undid_until_a_turn_has_finish
 # --- #1459 (e): a repeat of an order in force ----------------------------------------------------
 
 def test_1459_a_repeat_of_an_order_a_save_shows_in_force_is_answered_and_not_sent():
-    r, game, _t = make([save(), save(mission=4), save(mission=4)])
+    r, game, _t = make([save(), save(mission=4)])
     assert "posted as the air screen's own command" in r(INTERCEPT).text
     posted = len(game.sent)
     again = r(INTERCEPT)                    # one read, and the save has no more to give
@@ -346,7 +350,7 @@ def test_1459_a_repeat_of_an_order_a_save_shows_in_force_is_answered_and_not_sen
 def test_1459_a_repeat_is_sent_when_the_save_does_not_show_it_in_force():
     # the AI changed the mission back and no pass has given it again: the save read for the
     # repeat is the one that shows it, so the order goes out
-    r, game, _t = make([save(), save(mission=4), save(mission=1), save(mission=4)])
+    r, game, _t = make([save(), save(mission=1)])
     r(INTERCEPT)
     posted = len(game.commands())
     again = r(INTERCEPT)
@@ -355,8 +359,7 @@ def test_1459_a_repeat_is_sent_when_the_save_does_not_show_it_in_force():
 
 
 def test_1459_an_order_that_differs_or_has_no_standing_order_is_sent():
-    r, game, _t = make([save(), save(mission=4), save(mission=4), save(mission=1),
-                        save(mission=4, period=0), save(mission=4, period=0)])
+    r, game, _t = make([save(), save(mission=4), save(mission=4, period=0)])
     r(INTERCEPT)
     other = {"name": "wing_order", "arguments": {"action": "mission", "wing": 28,
                                                  "mission": "air_superiority"}}

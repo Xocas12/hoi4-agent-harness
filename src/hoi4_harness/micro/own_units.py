@@ -90,8 +90,7 @@ def save_date(path) -> str | None:
     """The game date of a text save (``1941.9.14.20``), from its header only; None for a binary
     save, a file that cannot be read or one with no date line."""
     try:
-        with Path(path).open("rb") as handle:
-            head = handle.read(HEAD_BYTES)
+        head = read_shared(Path(path), HEAD_BYTES)       # never in the game's way (#1467)
     except OSError:
         return None
     if not head.startswith(b"HOI4txt"):

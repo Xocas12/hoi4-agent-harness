@@ -3,11 +3,12 @@ command DLL's layouts of #1058 (docs/air-navy-commands.md).
 
 Two orders: ``wing_order`` (mission, region, rebase, cancel_rebase, period, aggressiveness,
 split, disband, release) and ``fleet_order`` (mission, add_region, remove_region, set_regions,
-engagement, repair, home_base, move, release). Each reads a save asked for now and is refused
-there, with the reason, when the screen would not offer it (a wing or task force that is not
-yours, a mission the plane cannot fly, a land region for a sea mission, an unknown base); the
-engine's own check decides the rest. After a post the route asks for another save and says what
-it shows.
+engagement, repair, home_base, move, release). Each is placed by a save (the newest one when
+that is new enough, else one asked for at once, #1557) and is refused there, with the reason,
+when the screen would not offer it (a wing or task force that is not yours, a mission the plane
+cannot fly, a land region for a sea mission, an unknown base); the engine's own check decides
+the rest. After a post the unit is claimed, and the standing pass reads the order back from the
+next save: the LLM is told when that save does not show it.
 
 The game's AI runs the LLM's country, and its air and navy planners re-plan every few days
 (NAI DAYS_BETWEEN_AIR_PRIORITIES_UPDATE = 4, AI_OBJECTIVE_DEFAULT_TARGET_RECALC_DAYS = 5). Two
@@ -29,7 +30,7 @@ from __future__ import annotations
 
 import re
 import threading
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 from . import air_navy as an
 from . import hooks
@@ -180,6 +181,25 @@ class World:
     states: dict[int, tuple[str, str]] = field(default_factory=dict)
     prov_ctl: dict[int, str] = field(default_factory=dict)
     friends: set[str] = field(default_factory=set)
+    #: the highest wing id of any country in the save. Wing ids only grow (29 wings new between
+    #: five saves of one game, all countries: none below the highest there was), so a wing made
+    #: after a save has an id above this (#1503)
+    top_wing: int = 0
+
+
+_WING_REF = f" type={WING_TYPE} }}"
+
+
+def _top_wing(body: str) -> int:
+    """The highest wing id in strategic_air (``id={ id=N type=69 }``), 0 without one. By find,
+    not a pattern: 14 ms on a 4 MB block where a pattern took 50 to 900."""
+    top, pos = 0, body.find(_WING_REF)
+    while pos >= 0:
+        digits = body[body.rfind("=", 0, pos) + 1:pos]
+        if digits.isdigit() and int(digits) > top:
+            top = int(digits)
+        pos = body.find(_WING_REF, pos + len(_WING_REF))
+    return top
 
 
 def _hour(text: str) -> int | None:
@@ -217,6 +237,7 @@ def world(text: str, me: str) -> World:
     w = World(hour=_hour(text))
     w.bases = an.read_air_bases(text)
     body = _root(text, "strategic_air")
+    w.top_wing = _top_wing(body)
     for match in re.finditer(r"(?m)^\tair_base=\{", body):
         open_at = match.end() - 1
         chunk = body[open_at:sg.matching_brace(body, open_at)]
@@ -530,10 +551,9 @@ def plan_deploy(args: dict, text: str, me: str, w: World, index) -> Plan:
     if unit is None:
         raise Refused(f"unit {name!r} is not an air unit type (common/units: "
                       f"{', '.join(sorted(units)[:30]) or 'none read'})")
-    if unit.type in NOT_DEPLOYED:
-        raise Refused(f"{name} is not deployed by this order yet (which base takes it is not read)")
-    if unit.size <= 0:
-        raise Refused(f"{name} has no land wing size: it flies from carriers only")
+    why = cannot_deploy(unit)
+    if why:
+        raise Refused(f"{name} is not deployed by this order: {why}")
     have = stock(text, me)
     for archetype, per in unit.need.items():
         got = sum(n for eq, n in have.items() if _archetype(index, eq) == archetype)
@@ -557,9 +577,149 @@ def plan_deploy(args: dict, text: str, me: str, w: World, index) -> Plan:
     if b.capacity and b.planes + unit.size > b.capacity:
         raise Refused(f"base {b.id} is full: {b.planes} of {b.capacity} in use, and a {name} wing "
                       f"is {unit.size}")
+    # #1503: no wing to name yet. The claim waits for a save that shows the one this makes
     return Plan("CDeployAirWingCommand", {"base_id": b.id, "sub_unit": name},
                 f"a {name} wing of {unit.size} deployed onto {b.kind.replace('_', ' ')} {b.id} "
-                f"(state {b.state}); it takes 2 days to arrive")
+                f"(state {b.state}); it takes 2 days to arrive",
+                "wing", (), ("deploy", (name, b.id, unit.size)))
+
+
+def cannot_deploy(unit: AirUnit) -> str:
+    """Why ``wing_order`` deploy does not take this unit type ('' when it does). Every other air
+    unit goes through CDeployAirWingCommand, the one command the air screen deploys with: proven
+    live for nuclear_missile (EDIT-B3/B4) and tac_bomber (EDIT-B5), the rest by the same
+    command with another sub_unit (#1473)."""
+    if unit.type in NOT_DEPLOYED:
+        return "which base takes it is not read yet"
+    if unit.size <= 0:
+        return "it has no land wing size (it flies from carriers only)"
+    return ""
+
+
+# --- planes in stock that no wing holds, and who deploys them (#1473) -----------------------------
+
+#: tag -> what the last save showed: ``date``, ``stock`` (Stocked rows) and ``blockers`` (why the
+#: game's AI has to keep deploying: something in stock, or a carrier, wing_order deploy cannot fill)
+DEPLOY_STATE: dict[str, dict] = {}
+#: (tag, archetype) -> the first save date it was read in stock, for as long as it stays there
+_SINCE: dict[tuple[str, str], str] = {}
+
+
+@dataclass
+class Stocked:
+    """One airframe or missile archetype in a country's stock, with the unit types it forms."""
+    archetype: str
+    amount: int
+    units: list[AirUnit]
+    since: str = ""
+
+    @property
+    def deployable(self) -> list[AirUnit]:
+        return [u for u in self.units if not cannot_deploy(u)]
+
+
+def own_carriers(air_top: dict | None, me: str) -> list[int]:
+    """The base ids of ``me``'s carriers (strategic_air air_base blocks with a ``carrier``)."""
+    out = []
+    for b in sg._as_list(air_top.get("air_base") if isinstance(air_top, dict) else None):  # noqa: SLF001
+        if not isinstance(b, dict) or "carrier" not in b:
+            continue
+        tags = {str(c.get("country", "")).strip('"').upper()
+                for c in sg._as_list(b.get("countries")) if isinstance(c, dict)}  # noqa: SLF001
+        if me.upper() in tags:
+            out.append(an._int(sg._ident(b.get("id"))))          # noqa: SLF001
+    return out
+
+
+def undeployed(stockpile: dict[str, int], index) -> list[Stocked]:
+    """What ``stockpile`` (equipment name -> amount) holds that forms an air unit type, by
+    archetype, the largest first."""
+    by_arch: dict[str, list[AirUnit]] = {}
+    for u in air_units(index).values():
+        for arch in u.need:
+            by_arch.setdefault(arch, []).append(u)
+    amounts: dict[str, int] = {}
+    for eq, n in (stockpile or {}).items():
+        arch = _archetype(index, eq)
+        if arch in by_arch and int(n or 0) > 0:
+            amounts[arch] = amounts.get(arch, 0) + int(n)
+    return [Stocked(a, n, by_arch[a]) for a, n in sorted(amounts.items(), key=lambda kv: -kv[1])]
+
+
+def deploy_blockers(stocked: list[Stocked], carriers: list[int]) -> list[str]:
+    """Why the game's AI must keep deploying from the stock: the AI filter holds every deploy of
+    the country or none (it reads the command's country only), so it holds them only when
+    wing_order deploy can place everything the stock holds (#1473: never neither)."""
+    out = []
+    if carriers:
+        out.append(f"you have {len(carriers)} carrier(s), and wing_order deploy does not put "
+                   "planes on a carrier")
+    for s in stocked:
+        if not s.deployable:
+            out.append(f"{s.amount} {s.archetype} form only "
+                       + ", ".join(f"{u.id} ({cannot_deploy(u)})" for u in s.units))
+    return out
+
+
+def _days(since: str, now: str) -> int | None:
+    import datetime as dt
+
+    def parse(d: str):
+        parts = re.split(r"[.\-]", d or "")[:3]
+        try:
+            return dt.date(*(int(p) for p in parts))
+        except (TypeError, ValueError):
+            return None
+    a, b = parse(since), parse(now)
+    return (b - a).days if a and b else None
+
+
+def read_stock(me: str, date: str, stockpile: dict[str, int], air_top, index) -> dict:
+    """Read the stock of one save into DEPLOY_STATE (and the first-seen dates); returns it."""
+    me = me.upper()
+    stocked = undeployed(stockpile, index)
+    for s in stocked:
+        s.since = _SINCE.setdefault((me, s.archetype), date)
+    have = {s.archetype for s in stocked}
+    for key in [k for k in _SINCE if k[0] == me and k[1] not in have]:
+        del _SINCE[key]
+    state = {"date": date, "stock": stocked,
+             "blockers": deploy_blockers(stocked, own_carriers(air_top, me))}
+    DEPLOY_STATE[me] = state
+    return state
+
+
+def stock_lines(me: str, date: str, stockpile: dict[str, int], air_top, index,
+                limit: int = 8) -> list[str]:
+    """The brief's lines (#1473): the planes and missiles in stock that no wing holds, by type and
+    number, since when, whether the game's AI will deploy them, and the order that does."""
+    state = read_stock(me, date, stockpile, air_top, index)
+    if not state["stock"]:
+        return []
+    lines = [f"  Planes and missiles in stock, in no wing (save of {date or '?'}):"]
+    for s in state["stock"][:limit]:
+        days = _days(s.since, date)
+        took = ", ".join(f"{u.id} {u.size * u.need.get(s.archetype, 1)}" for u in s.units)
+        lines.append(f"    {s.amount} {s.archetype} (a wing takes: {took}); in stock since "
+                     f"{s.since}" + (f" ({days} days)" if days else ""))
+        ai_only = [u for u in s.units if cannot_deploy(u)]
+        if ai_only and s.deployable:
+            lines.append("      wing_order deploy does not take "
+                         + ", ".join(f"{u.id} ({cannot_deploy(u)})" for u in ai_only))
+    route = BOOKS.get(me.upper())
+    held = getattr(route, "deploys_held", None)
+    held = bool(held()) if callable(held) else False
+    if held:
+        lines.append("    the game's AI does not deploy any of it: you command the air, so only "
+                     "wing_order action deploy does (unit, base: an id under deploy_onto in "
+                     "air_navy_command; one wing, 2 days to arrive)")
+    else:
+        why = "; ".join(state["blockers"])
+        lines.append("    the game's AI deploys it as it chooses" + (f" ({why})" if why else "")
+                     + ("; wing_order action deploy (unit, base from air_navy_command "
+                        "deploy_onto) also deploys one wing, 2 days to arrive"
+                        if me.upper() in ROUTED else ""))
+    return lines
 
 
 def plan_wing(args: dict, w: World, index=None, text: str = "", me: str = "") -> Plan:
@@ -819,6 +979,49 @@ def in_force(w: World, plan: Plan, ident: int) -> bool:
     return True
 
 
+# --- several orders by one save (#1557) ----------------------------------------------------------
+
+#: The commands that leave a save good enough to place the next order by: what they change is
+#: either carried by the claim they make (a wing's mission, region and period, which a later
+#: order's own checks read, :func:`as_ordered`) or read by no later order (a wing's
+#: aggressiveness, a task force's mission, engagement rule and repair mode). After any other
+#: command (a deploy, a split, a rebase or its cancel, a disband, a fleet's area, home base or
+#: move) the next order is placed by a save asked for after it.
+CARRIED = ("CStratAirSetMissionCommand", "CStratAirEnableMissionCommand", "CStratAirDayNightCommand",
+           "CStratAirChangeAggressivnessCommand", "CNavalMissionSetTypeCommand",
+           "CSetNavyEngagementCommand", "CNavyRepairModeCommand")
+
+
+def carried(plan: Plan) -> bool:
+    """Whether a save asked for before ``plan`` was posted still places the next order."""
+    return plan.command in CARRIED
+
+
+def as_ordered(w: World, book: Standing) -> World:
+    """``w`` with the LLM's standing orders put over what the save shows of a wing's mission,
+    region and period. The orders of one answer are placed by one save, which is older than the
+    first of them: the second reads the wing as the first left it. (A claim the game's AI moved
+    back reads as claimed too: the standing pass posts it again, and it is what the LLM wants
+    to hold.) A copy when anything differs; ``w`` itself is never changed."""
+    with book.lock:
+        claims = [c for c in book.claims.values()
+                  if c.kind == "wing" and c.check[0] in ("mission", "region", "period")]
+    wings = None
+    for c in claims:
+        x = (wings or w.wings).get(c.id)
+        if x is None:
+            continue
+        key, want = c.check
+        if key == "mission":
+            if x.mission & int(want):
+                continue
+        elif getattr(x, key) == want:
+            continue
+        wings = dict(w.wings) if wings is None else wings
+        wings[c.id] = replace(x, **{key: int(want)})
+    return w if wings is None else replace(w, wings=wings)
+
+
 # --- standing orders ----------------------------------------------------------------------------
 
 @dataclass
@@ -833,6 +1036,9 @@ class Claim:
     undone: int = 0
     held: bool | None = None
     by: str = ""
+    #: #1557: the moment after its last post (whatever the route marks it with, a
+    #: save_guard.Need): a save asked for before it says nothing of this claim. None: not known
+    after: object = None
 
 
 def undone_by(w: World, c: Claim, together: int) -> str:
@@ -850,6 +1056,27 @@ def undone_by(w: World, c: Claim, together: int) -> str:
     return "the game's naval AI"
 
 
+def not_ordered(w: World, ids, book: Standing, parent: int | None = None) -> str:
+    """#1519: what the save already shows new wings ``ids`` doing that the LLM did not order
+    ('' for nothing): the game's AI can give a wing a mission or another base before the wing is
+    held. ``parent``: the wing they were split off, whose own ordered mission they may fly."""
+    given = {c.check[1] for i in (*ids, parent)
+             if (c := book.claims.get(("wing", i, "mission"))) is not None}
+    out = []
+    for i in ids:
+        x = w.wings[i]
+        does = []
+        if x.mission and not any(x.mission & int(m) for m in given):
+            does.append(f"on {an.air_mission(x.mission)}"
+                        + (f" in region {x.region}" if x.region else ""))
+        if x.transferring is not None:
+            does.append(f"on its way to base {x.transferring}")
+        if does:
+            out.append(f"wing {i} is already {' and '.join(does)}, which you did not order: it goes "
+                       "on with that until you give it your own mission, region or base")
+    return "; ".join(out)
+
+
 class Standing:
     """The LLM's standing orders for wings and task forces it claimed (one claim per unit and
     field). :meth:`review` compares a later save: a claim the AI moved back is posted again at
@@ -863,13 +1090,20 @@ class Standing:
         #: splits posted whose new wing no save has shown yet: parent, planes, base, the wings
         #: there were before, the hour (#1235 P10R3: the AI merged a split wing back within a day)
         self.splits: list[dict] = []
+        #: deploys posted whose new wing no save has shown yet: unit type, base, wing size, the
+        #: country's wings there were before, the highest wing id there was, the hour (#1503: the
+        #: AI rebased a wing the LLM had deployed and gave it a mission within 11 days)
+        self.deploys: list[dict] = []
 
-    def _hold(self, ident: int, what: str, hour: int | None) -> None:
+    def _hold(self, ident: int, what: str, hour: int | None, mark: object = None) -> None:
         """A wing kept as it is: the AI filter holds it (held_units), nothing is posted again."""
         self.claims[("wing", ident, "held")] = Claim("wing", ident, "", {}, ("held", None), what,
-                                                     hour, held=True)
+                                                     hour, held=True, after=mark)
 
-    def claim(self, plan: Plan, hour: int | None, world: World | None = None) -> None:
+    def claim(self, plan: Plan, hour: int | None, world: World | None = None,
+              mark: object = None) -> None:
+        """Take ``plan``, just posted, into the book. ``hour``: the hour of the save it was
+        placed by. ``mark``: the moment after its post (:attr:`Claim.after`)."""
         with self.lock:
             if plan.release or plan.command == "CDeleteAirWingCommand":
                 # a release, or a wing the LLM disbands: its claims end (a split's hold too)
@@ -883,15 +1117,23 @@ class Standing:
                 planes, base = plan.check[1]
                 parent = plan.ids[0]
                 self._hold(parent, f"wing {parent} kept as split (the AI may not merge it back)",
-                           hour)
+                           hour, mark)
                 self.splits.append({"parent": parent, "planes": planes, "base": base,
                                     "before": set(world.wings) if world is not None else None,
                                     "hour": hour})
                 return
+            if plan.check is not None and plan.check[0] == "deploy":
+                unit, base, size = plan.check[1]
+                self.deploys.append({
+                    "unit": unit, "base": base, "size": size, "hour": hour,
+                    "before": set(world.wings) if world is not None else None,
+                    "top": max(world.top_wing, max(world.wings, default=0)) if world is not None
+                    else 0})
+                return
             if plan.check is not None and plan.check[0] == "held":
                 for ident in plan.ids:
                     self._hold(ident, f"wing {ident} kept at base {plan.check[1]} after its rebase "
-                                      "was cancelled (the AI may not send it elsewhere)", hour)
+                                      "was cancelled (the AI may not send it elsewhere)", hour, mark)
                 return
             if plan.check is None or not plan.kind or plan.check[0] in ("base", "moving_to"):
                 return                          # a rebase is a transfer under way, not a standing state
@@ -905,7 +1147,7 @@ class Standing:
                 old = self.claims.get(key)
                 self.claims[key] = Claim(plan.kind, ident, plan.command, values, plan.check,
                                          plan.what, hour, undone=old.undone if old and
-                                         old.check == plan.check else 0)
+                                         old.check == plan.check else 0, after=mark)
 
     #: hours after which a split whose new wing no save shows is given up
     SPLIT_WAIT_HOURS = 48
@@ -957,6 +1199,69 @@ class Standing:
             self._resolve_splits(w)
             return sorted(k[1] for k in self.claims if k[2] == "held" and k[1] not in had)
 
+    #: hours after which a deploy whose new wing no save shows is given up (#1503). The wing is
+    #: in the first save after the order; this long covers a save that could not be read
+    DEPLOY_WAIT_HOURS = 240
+
+    def _resolve_deploys(self, w: World) -> list[int]:
+        """Hold the wing each pending deploy made, once a save shows it for certain (#1503): a
+        wing that was not the country's before the order, with an id above every wing's there
+        was, of the ordered unit type, on the ordered base, with that unit's wing size. Deploys
+        of one type onto one base are matched together, the lowest new id to the oldest order it
+        fits. A fitting wing left without an order is one too many: the game's AI deployed it, or
+        it came some other way, and which is the LLM's cannot be told, so none of them is held
+        and the LLM is told. The wings now held. Called with the lock held."""
+        if not self.deploys:
+            return []
+        groups: dict[tuple, list[dict]] = {}
+        for p in self.deploys:
+            groups.setdefault((p["unit"], p["base"], p["size"]), []).append(p)
+        held = {k[1] for k in self.claims if k[0] == "wing" and k[2] == "held"}
+        keep, out = [], []
+        for (unit, base, size), orders in groups.items():
+            def fits(i: int, p: dict) -> bool:
+                return p["before"] is not None and i not in p["before"] and i > p["top"]
+
+            cands = sorted(i for i, x in w.wings.items()
+                           if i not in held and x.kind == unit and x.base == base
+                           and x.planes == size and any(fits(i, p) for p in orders))
+            free, match = list(orders), []
+            for i in cands:
+                mine = next((p for p in free if fits(i, p)), None)
+                if mine is None:
+                    match = None
+                    break
+                free.remove(mine)
+                match.append(i)
+            if match is None:
+                self.notes.append(
+                    f"your deploy of {unit} onto base {base}: the save shows {len(cands)} new "
+                    f"wings ({', '.join(map(str, cands))}) that could be it where "
+                    f"{len(orders)} {'was' if len(orders) == 1 else 'were'} deployed, and cannot "
+                    "tell which is yours: none is held, so the game's AI may move them; order the "
+                    "wing you mean by its id to keep it yours")
+                continue
+            for ident in match:
+                self._hold(ident, f"wing {ident}, the {unit} wing you deployed onto base {base}, "
+                                  "kept as deployed (the AI may not move it or give it a mission)",
+                           w.hour)
+                out.append(ident)
+            for p in free:
+                if p["before"] is None or (p["hour"] is not None and w.hour is not None
+                                           and w.hour - p["hour"] > self.DEPLOY_WAIT_HOURS):
+                    self.notes.append(f"your deploy of {unit} onto base {base}: no save shows "
+                                      "the new wing, so it is not held; order it by its id (the "
+                                      "air_navy_command view lists your wings) to keep it yours")
+                    continue
+                keep.append(p)
+        self.deploys = keep
+        return out
+
+    def follow_deploys(self, w: World) -> list[int]:
+        """Resolve the pending deploys against a save; the new wings now held."""
+        with self.lock:
+            return self._resolve_deploys(w)
+
     def repeats(self, plan: Plan) -> bool:
         """Whether ``plan`` is, for every unit it names, the standing order that unit already
         has: the same command, the same watched field and value, the same setting."""
@@ -970,18 +1275,48 @@ class Standing:
                     return False
         return True
 
-    def review(self, w: World, forgive: bool = False) -> list[Claim]:
+    def posted(self, kind: str, ids: list[int], key: str, mark: object) -> None:
+        """The standing orders of ``ids`` for the field ``key`` were posted again just before
+        ``mark`` (a region order sets each wing's mission again)."""
+        with self.lock:
+            for ident in ids:
+                c = self.claims.get((kind, ident, key))
+                if c is not None:
+                    c.after = mark
+
+    def posted_after(self, plan: Plan) -> list:
+        """The moment after the last post of each standing order ``plan`` repeats
+        (:attr:`Claim.after`; None for one that has none)."""
+        with self.lock:
+            return [getattr(self.claims.get((plan.kind, i, plan.check[0])), "after", None)
+                    for i in plan.ids]
+
+    def review(self, w: World, forgive: bool = False, served=None) -> list[Claim]:
         """The claims to post again now (their undo counted); drops the ones that do not hold.
         ``forgive``: the first pass after the LLM was offline (#1459). Its units were the game's
-        AI's meanwhile, so what the AI changed is given again at once and not counted."""
+        AI's meanwhile, so what the AI changed is given again at once and not counted.
+        ``served(claim)``: whether the save ``w`` was read from was asked for after that claim's
+        last post (#1557). A claim it was not is left as it is: that save cannot show it yet,
+        and reading it as undone would post it again and tell the LLM of an undo that never
+        was. None: every claim is judged."""
+        def judged(c: Claim) -> bool:
+            return served is None or bool(served(c))
+
         due: list[Claim] = []
         with self.lock:
             self._resolve_splits(w)
+            for ident in self._resolve_deploys(w):
+                # a save later than the order's own showed it: the LLM is told now
+                busy = not_ordered(w, [ident], self)
+                self.notes.append(f"your deploy shows now: {self.claims['wing', ident, 'held'].what}"
+                                  "; " + (busy or "its mission and region are yours to give"))
             moved: dict[tuple[str, int], int] = {}
             for c in self.claims.values():
-                if shows(w, c.kind, c.id, c.check) is False:
+                if judged(c) and shows(w, c.kind, c.id, c.check) is False:
                     moved[(c.kind, c.id)] = moved.get((c.kind, c.id), 0) + 1
             for key, c in list(self.claims.items()):
+                if not judged(c):
+                    continue                    # posted after this save was asked for: the next
                 got = shows(w, c.kind, c.id, c.check)
                 if got is None:
                     del self.claims[key]
@@ -1064,7 +1399,9 @@ def _carried(name: str, args: dict) -> list[str]:
              "disband (wing), release (wings: hand them back to the game's AI), deploy (unit: an "
              "air unit type such as nuclear_missile or fighter, base: a base you may use; one wing "
              "of that type from your stock, missiles onto a rocket site, planes onto an air base, "
-             "arriving in 2 days). After a split the "
+             "arriving in 2 days; where the game's AI is kept off your wings, the wing you "
+             "deploy is kept from it too once a save shows it, and the answer gives its id: it "
+             "gets no mission from the AI, so order it yourself). After a split the "
              "game's AI may merge the new wing back into the old one (in a test it did within a "
              "day). Ids are in the "
              "air_navy_command view. A mission or region order stands: if the game's AI moves the "
@@ -1189,11 +1526,20 @@ def filter_text(route) -> list[str]:
     if not getattr(route, "filtered", None):
         return []
     units = route.held_units()
+    # #1473: with air held, the game's AI deploys nothing from the stock
+    deploy = ("your planes and missiles in stock are yours to deploy: the game's AI deploys none "
+              "of them, so new planes stay in stock until you send wing_order action deploy")
+    out = [deploy] if ("deploy", 0) in units else []
+    blockers = (DEPLOY_STATE.get(str(getattr(route, "tag", "")).upper()) or {}).get("blockers")
+    if not out and "air" in route.filtered and blockers:
+        out = ["the game's AI still deploys planes from your stock, since wing_order deploy "
+               "cannot place all of it: " + "; ".join(blockers)]
+    units = [u for u in units if u[0] != "deploy"]
     if not units:
-        return [f"the game's AI keeps off every {' and '.join(sorted(route.filtered))} unit you "
-                "order: none yet"]
+        return out + [f"the game's AI keeps off every {' and '.join(sorted(route.filtered))} unit "
+                      "you order: none yet"]
     names = ", ".join(f"{kind.replace('_', ' ')} {ident}" for kind, ident in units)
-    out = [f"the game's AI no longer orders these, you do: {names}"]
+    out.append(f"the game's AI no longer orders these, you do: {names}")
     if any(k != "wing" for k, _ in units):
         out.append("for these task forces and fleets the AI no longer sets missions, regions, "
                    "repair, engagement or home base, and no longer merges or splits them: send "
