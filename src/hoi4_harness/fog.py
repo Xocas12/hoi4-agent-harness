@@ -441,13 +441,18 @@ def ledger(save_text_or_world, me: str) -> dict:
     me = me.upper()
     order: list[str] = []
     source = save_text_or_world
+    held = None
     if not isinstance(source, (str, bytes, os.PathLike)):
         order = list(getattr(getattr(source, "full", None), "order", []) or [])
+        # #1591: the text that world was read from; its file may hold the next save by now
+        held = getattr(getattr(getattr(source, "full", None), "chars", None), "text", None)
         source = getattr(source, "path", None)
         if source is None:
             return {}
-    if isinstance(source, os.PathLike) or (isinstance(source, str) and "\n" not in source
-                                           and len(source) < 500):
+    if isinstance(held, str) and held:
+        text = held
+    elif isinstance(source, os.PathLike) or (isinstance(source, str) and "\n" not in source
+                                             and len(source) < 500):
         text = sg.read_text(Path(source))
     else:
         text = source.decode("utf-8", "replace") if isinstance(source, bytes) else source

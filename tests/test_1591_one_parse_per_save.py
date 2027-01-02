@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import pytest
 
-from hoi4_harness import save_worker, world_public
+from hoi4_harness import fog, save_worker, world_public
 from hoi4_harness import world as W
 from hoi4_harness.adapters import savegame as sg
 from hoi4_harness.types import GameState
@@ -79,3 +79,30 @@ def test_1591_one_brief_is_of_one_save_and_parses_once(game, monkeypatch):  # no
 
     observer.brief_lines(state)                     # the next brief takes the newer one
     assert len(reads) == 2 and observer.world.date == reads[1] != reads[0]
+
+
+def test_1591_what_goes_with_a_world_is_read_from_its_own_save(game, monkeypatch):  # noqa: F811
+    """The next save is on disk by the time the world is parsed: its ledger and its events must
+    not be given out as this save's."""
+    first = big_save().replace(b"fired_event_names={", b"fired_event_names_was={")
+    fired = b"fired_event_names={\r\n\tid=%s\r\n}\r\n"
+    game["save"].write_bytes(first + fired % b"news.1")
+    here = fog.ledger(W.read_world(game["save"], "SWE", layer=game["layer"]), "SWE")
+    assert here["GER"].civilian == 0.5
+    fresh()
+    real = W.read_world
+
+    def read(path, *args, **kwargs):
+        world = real(path, *args, **kwargs)
+        game["save"].write_bytes(big_save("1936.4.1.12").replace(b"civilian=50", b"civilian=10")
+                                 + fired % b"news.2")
+        sg.read_text(game["save"])                  # and another reader has taken it
+        return world
+
+    monkeypatch.setattr(W, "read_world", read)
+    observer = W.WorldObserver("SWE", game["saves"], layer=game["layer"], others=("GER",))
+    observer.brief_lines(GameState(country="SWE", unknown_fields=["date"]))
+
+    assert observer.world.date == "1936-03-01"
+    assert observer.ledger["GER"].civilian == 0.5
+    assert observer._fired_before == {"news.1"}

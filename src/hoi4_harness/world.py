@@ -214,6 +214,14 @@ def _save_text(path) -> str:
     return sg.read_text(Path(path))
 
 
+def text_of_world(world, path) -> str:
+    """The text ``world`` was read from, which its characters hold; else the text of ``path``
+    now. #1591: the game writes its next save over the same file, so a reader that opened the
+    file again put the next save's facts beside this world and called them this save's."""
+    text = getattr(getattr(getattr(world, "full", None), "chars", None), "text", None)
+    return text if isinstance(text, str) and text else _save_text(path)
+
+
 def band(value: float | None, kind: str = "army") -> str:
     from . import intel as I
 
@@ -2900,7 +2908,7 @@ class WorldObserver:
             self._defenders = cache
         if tag in cache[1]:
             return cache[1][tag]
-        text = _save_text(path)
+        text = text_of_world(world, path)
         # The save keeps a guarantee only in the guarantor's block (FRA={ ... ROM={ guarantee={
         # first="FRA" second="ROM" } } }), never in the guaranteed country's.
         guarantors = sorted(set(re.findall(
@@ -3026,7 +3034,7 @@ class WorldObserver:
         from . import state_modifiers as SM
 
         try:
-            mods = SM.read(_save_text(path))
+            mods = SM.read(text_of_world(world, path))
         except (OSError, ValueError):
             return []
         watched = {sid for sid, s in world.states.items() if self.me in (s.owner, s.controller)}
@@ -3093,7 +3101,7 @@ class WorldObserver:
         from . import save_events as SE
 
         try:
-            text = _save_text(path)
+            text = text_of_world(world, path)
         except OSError:
             return []
         now = SE.fired(text)
@@ -3136,7 +3144,7 @@ class WorldObserver:
 
         lines: list[str] = []
         try:
-            text = _save_text(path)
+            text = text_of_world(world, path)
             version = AI.save_version(text)
             types = AI.load_types(version) if version else {}
             if types:
