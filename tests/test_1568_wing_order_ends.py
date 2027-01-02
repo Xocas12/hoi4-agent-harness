@@ -113,3 +113,32 @@ def test_1568_an_undo_with_no_explanation_is_logged_whole_and_counted(monkeypatc
                for line in logged), logged
     assert any("standing order ends: base lost 0, superseded 0, undone by the AI with no "
                "explanation 1" in line for line in logged), logged
+
+
+def test_1568_the_command_journal_says_what_each_post_carried(tmp_path):
+    """U1459T could not tell whether FRA 705's interception was the harness's own post: the
+    journal kept the command's name only. Each line now has the fields the post carried."""
+    from hoi4_harness import cmdchannel, multi_llm
+    from test_576_several_llm_countries import _channel
+
+    ch = _channel(tmp_path, "FRA")
+    recipe = cmdchannel.Recipe.from_factory(0x19d7ff0, 0x60, {0x58: (4, 5), 0x5c: (1, 0)})
+    recipe = cmdchannel.Recipe(recipe.ctor_rva, recipe.size, recipe.args, recipe.blob,
+                               recipe.flags, recipe.appends, name="CStratAirEnableMissionCommand")
+    seq = ch.post(recipe)
+    direct = cmdchannel.Recipe(0x1000, 0x40, (7, cmdchannel.USER), b"\x01\x02",
+                               name="CSetFocusCommand")
+    seq2 = ch.post(direct)
+    rows = {r["seq"]: r for r in multi_llm.journal(tmp_path)}
+    assert rows[seq]["cmd"] == "CStratAirEnableMissionCommand"
+    assert rows[seq]["detail"]["fields"] == {"0x58": 5, "0x5c": 0}
+    assert rows[seq2]["detail"]["args"] == [7, "user"] and rows[seq2]["detail"]["blob"] == "0102"
+
+
+def test_1568_a_posts_unit_list_is_in_its_journal_detail():
+    from hoi4_harness import cmdchannel
+
+    wing = (705 << 32) | 1
+    recipe = cmdchannel.Recipe.from_factory(0x19d7ff0, 0x60, {0x58: (4, 5)},
+                                            appends=((0x30, 8, wing),))
+    assert cmdchannel.journal_detail(recipe)["fields"] == {"0x58": 5, "+0x30": [wing]}
