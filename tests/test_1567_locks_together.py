@@ -26,6 +26,8 @@ from pathlib import Path
 
 from hoi4_harness import multi_llm
 
+#: run by the Windows CI job too (.github/scripts/windows_tests.py): the slot fault is Windows'
+WINDOWS_CI = True
 SRC = Path(multi_llm.__file__).resolve().parents[1]
 PROCESSES, ROUNDS = 4, 40
 

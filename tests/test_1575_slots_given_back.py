@@ -18,6 +18,8 @@ import pytest
 from hoi4_harness import clock, lockfile, multi_llm, speed5
 from test_481_clock_hold import FakeGame, hold
 
+#: run by the Windows CI job too (.github/scripts/windows_tests.py): the slot fault is Windows'
+WINDOWS_CI = True
 SRC = Path(multi_llm.__file__).resolve().parents[1]
 ROUNDS, PROCESSES = 250, 4
 #: Many short turns, and waiting turns that look often: the reading that got in the way.
@@ -166,3 +168,16 @@ def test_1575_the_event_files_lock_is_given_back_while_it_is_read(tmp_path, monk
     with event_steer._locked(tmp_path):
         pass
     assert not (tmp_path / ".llmb_events.lock").exists()
+
+
+def test_1575_the_windows_job_runs_the_slot_and_lock_tests():
+    """The slot fault is Windows' only; the Windows CI job ran no slot test before."""
+    import importlib.util
+
+    root = SRC.parent
+    spec = importlib.util.spec_from_file_location(
+        "windows_tests", root / ".github" / "scripts" / "windows_tests.py")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    chosen = {p.name for p in mod.select(root / "tests")}
+    assert {"test_1575_slots_given_back.py", "test_1567_locks_together.py"} <= chosen
