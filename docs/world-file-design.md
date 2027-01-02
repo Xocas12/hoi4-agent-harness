@@ -726,7 +726,8 @@ measure; nothing here was timed beside a game.
   back for a save of its own. Five rules changed.
   An order through the mod counts for the reads its delivery can change: an order to units
   that are there for none of the four, `steer_army` for the lines, an answer to events for
-  requests and diplomacy, any other name for all of them as before.
+  the lines, requests and diplomacy (what its option gives when the event fires can be
+  factories or equipment as well as a war), any other name for all of them as before.
   A rebase the route posted is put over a save asked for before it: the wing is on its way
   to the ordered base with no mission and no region. A mission, a period, an aggressiveness
   and a further rebase are placed by the save in hand, and a mission so ordered waits for
@@ -748,14 +749,14 @@ measure; nothing here was timed beside a game.
   holds it back, how often in each five minutes, and when no longer; a responder that asks
   for none says why. U1573B's came twice in 30 minutes, and no line said why.
   Replayed order by order: 47 saves per 30 minutes for U1573A's requests (between two saves
-  36 s at the median and 94 s at the longest, 1.9 and 5.0 game days) and 55 for U1573B's
-  (29 s and 94 s, 2.2 and 7.1 game days). No order waits more than 3.4 s longer than under
-  #1582; the save an order is placed by is 0.8 and 1.0 game days old at the median and 4.0
+  36 s at the median and 94 s at the longest, 1.9 and 5.0 game days) and 57 for U1573B's
+  (27 s and 94 s, 2.1 and 7.1 game days). No order waits more than 3.4 s longer than under
+  #1582; the save an order is placed by is 0.8 and 0.9 game days old at the median and 4.0
   and 4.9 at the oldest. Both counts are over the limit of 45 that stood when this was
-  built, by 2 and by 10; the limit for the next war run was then set at under 60, before
-  that run. What is left: the orders' own saves (20 of U1573B's before a wing or fleet
-  order, 8 before a deploy), the read-backs of the agency and of the lines (#1589), and
-  deploys (#1590).
+  built, by 2 and by 12; the limit for the next war run was then set at under 60, before
+  that run. What is left: the orders' own saves (22 of U1573B's before a wing or fleet
+  order, 8 before a deploy), the reads of the lines after an answer to events (3 of
+  U1573B's 11), the read-backs of the agency and of the lines (#1589), and deploys (#1590).
   A save stops the game's clock for 3.3 s at the median (U1573B, 93 saves; 3.1 s in
   U1573A), and that is the game's own writing: the file's last write comes 3.5 s after the
   post, and the clock moves again in the same second. It is 20% of U1573B's wall time and

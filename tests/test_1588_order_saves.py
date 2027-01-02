@@ -3,8 +3,8 @@ two war runs U1573A and U1573B showed, clause by clause of the issue:
 
 (a) an order through the mod counts for the reads its delivery can change and for no other
     (an order to units that are there: no read of the lines, of diplomacy, of a request or of
-    the agency; ``steer_army``: the lines still; an answer to events: requests and diplomacy
-    still; any other name: every read, as before);
+    the agency; ``steer_army``: the lines still; an answer to events: the lines, requests and
+    diplomacy still; any other name: every read, as before);
 (b) a rebase is put over a save asked for before it: the wing is on its way to the ordered
     base with no mission and no region. A mission, a period, an aggressiveness and a further
     rebase are placed by the save in hand, and a mission so ordered waits for the wing's
@@ -130,7 +130,8 @@ TO_UNITS = ("set_front_order", "set_region_order", "air_mission", "naval_mission
             "set_ai_posture")
 READS = ("production", "requests", "diplomacy", "intelligence")
 ASKS = [(name, ()) for name in TO_UNITS] + [
-    ("steer_army", ("production",)), ("answer_events", ("requests", "diplomacy")),
+    ("steer_army", ("production",)),
+    ("answer_events", ("production", "requests", "diplomacy")),
     # any other order through the mod: every read asks, as before
     ("production_target", READS), ("steer_production", READS), ("pick_focus", READS),
     ("diplomacy_steer", READS), ("set_ai_directive", READS), ("steer_spending", READS),
@@ -161,7 +162,20 @@ def test_1588_the_orders_told_apart_are_orders_the_mod_has_a_live_route_for():
         assert isinstance(live_routes.route_order(name, {}), live_routes.Live), name
         assert set(left) <= set(G.GROUPS.values()) and left, name
     assert G.APART["steer_army"] == ("diplomacy", "intelligence")
-    assert G.APART["answer_events"] == ("production", "intelligence")
+    assert G.APART["answer_events"] == ("intelligence",)
+
+
+def test_1588_an_answer_to_events_still_counts_for_a_read_of_the_lines(steady):
+    """What the chosen option gives when the event fires can be factories, equipment, resources
+    or a spirit that changes output. A read of the lines after the answer asks for a save of
+    its own; only the agency's read goes on with the save in hand."""
+    theirs(steady)
+    steady.sleep(1.0)
+    G.posted("answer_events")
+    before = len(steady.asked)
+    assert shared(ask(steady, need=G.recent("intelligence"))) and len(steady.asked) == before
+    assert not shared(ask(steady, need=G.recent("production")))
+    assert len(steady.asked) == before + 1
 
 
 def test_1588_the_mods_delivery_tells_the_guard_the_orders_name(steady):

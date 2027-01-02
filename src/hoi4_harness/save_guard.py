@@ -556,8 +556,10 @@ GROUPS = {"airnavy": "air", "production": "production", "requests": "diplomacy",
 #: of the production lines, of diplomacy, of a request or of the agency shows. ``steer_army``
 #: says which divisions the AI builds and what supply it wants, and its production follows
 #: that, so a read of the lines still counts it. An answer to events sets the weights of an
-#: event's options, which the game takes when an event fires, whenever that is: nothing of
-#: production or of the agency changes at the delivery. (The war run U1573B delivered 801
+#: event's options, which the game takes when the event fires. What the option then gives can
+#: be factories, equipment, resources or a spirit that changes output, as it can be a war or a
+#: treaty: a read of the lines counts the answer like a read of diplomacy or of a request, and
+#: only the agency's read goes on with the save in hand. (The war run U1573B delivered 801
 #: answers to events and 337 orders to units in 30 minutes, and each made the next read of the
 #: lines or of the agency ask for a save of its own.) A name that is not here counts for every
 #: read, as every order through the mod did before.
@@ -567,7 +569,7 @@ _TO_UNITS = ("set_front_order", "set_region_order", "air_mission", "naval_missio
 APART: dict[str, tuple[str, ...]] = {
     **dict.fromkeys(_TO_UNITS, ("production", "diplomacy", "intelligence")),
     "steer_army": ("diplomacy", "intelligence"),
-    "answer_events": ("production", "intelligence"),
+    "answer_events": ("intelligence",),
 }
 #: The kinds of route whose reads take a save that is a few game days old (:func:`recent`).
 SHARING = ("production", "requests", "diplomacy", "intelligence")
