@@ -58,7 +58,8 @@ class Country:
 
 
 class World:
-    def __init__(self, tmp_path, own_s=0.24, speed=5):
+    def __init__(self, tmp_path, own_s=0.24, speed=5, start=True):
+        self.start = start                                  # False: the game's start is over (#1614)
         self.t, self.game = 1000.0, Game(own_s, speed)
         self.history, self.countries, self.pacers = [(0.0, 0.0)], [], []
         self.folder, self.log, self.rows, self.dead = tmp_path / "clock", [], [], set()
@@ -71,6 +72,8 @@ class World:
         p = Pacer(mine, self.folder, tag, c, lambda: int(self.game.hours), log=self.log.append,
                   mark=lambda kind, **f: self.rows.append({"ts": self.t, "tag": tag, "kind": kind, **f}),
                   now=lambda: self.t, alive=lambda pid: True)
+        if not self.start:
+            p.controller.open = lambda: None
         self.pacers.append(p)
         return c, p
 
@@ -95,13 +98,13 @@ class World:
 # --- slower while behind, faster while all keep up -------------------------------------------------
 
 def test_1567_a_war_the_llms_cannot_follow_is_slowed_to_speed_2_and_not_under_130(tmp_path):
-    w = World(tmp_path)                                     # U1459T: 625 days an hour, 17 days old
+    w = World(tmp_path, start=False)                                     # U1459T: 625 days an hour, 17 days old
     w.seat("GER", 96)
     w.seat("ENG", 30)
     assert w.run(1200) == 2
-    assert min(w.speeds) == 2 and w.changes() == 1          # one command, then it stays
-    assert [p[0] for p in w.game.posts()] == ["speed"]      # no pause, nothing else
-    said = w.said("game speed 5 to 2")
+    assert min(w.speeds) == 2 and w.changes() <= 2          # two commands at most, then it stays
+    assert {p[0] for p in w.game.posts()} == {"speed"}      # no pause, nothing else
+    said = w.said(" to 2 (about ")
     assert said and "GER's sections are from a save" in said[0] and "203" in said[0]
     assert predicted(1, 0.24) < pacer.FLOOR < predicted(2, 0.24)
 
@@ -171,13 +174,13 @@ def test_1567_the_wait_before_a_step_up_doubles_when_the_last_one_was_taken_back
 
 
 def test_1567_a_slow_pc_is_not_slowed_further(tmp_path):
-    w = World(tmp_path, own_s=1.79)                         # U1459R: 84 days an hour at speed 5
+    w = World(tmp_path, start=False, own_s=1.79)                         # U1459R: 84 days an hour at speed 5
     w.seat("GER", 600)
     assert w.run(1200) == 5 and not w.game.posts()
 
 
 def test_1567_the_floor_is_worked_out_from_this_game_not_from_constants(tmp_path):
-    w = World(tmp_path, own_s=0.8)                          # speed 2 would run at 115 here
+    w = World(tmp_path, start=False, own_s=0.8)                          # speed 2 would run at 115 here
     w.seat("GER", 400)
     w.run(600)
     assert w.game.speed + 1 == min(w.speeds) == 3 and predicted(2, 0.8) < pacer.FLOOR <= predicted(3, 0.8)
@@ -311,7 +314,7 @@ def test_1567_a_speed_changed_by_hand_is_left_alone_until_the_clock_command(tmp_
 
 
 def test_1567_a_change_by_hand_before_any_of_ours_is_the_new_top_speed(tmp_path):
-    w = World(tmp_path)
+    w = World(tmp_path, start=False)
     w.seat("GER", 5)
     w.run(60)
     w.game.speed = 2
@@ -403,7 +406,7 @@ def test_1567_a_file_another_process_reads_is_written_a_moment_later(tmp_path, m
 
 
 def test_1579_a_median_over_its_limit_slows_a_war_nobody_is_far_behind_in(tmp_path):
-    w = World(tmp_path, own_s=0.24, speed=3)                # 341 days an hour, 5 days old
+    w = World(tmp_path, start=False, own_s=0.24, speed=3)                # 341 days an hour, 5 days old
     for tag in ("GER", "SOV", "FRA"):
         w.seat(tag, 55)
     w.run(300)
@@ -412,7 +415,7 @@ def test_1579_a_median_over_its_limit_slows_a_war_nobody_is_far_behind_in(tmp_pa
 
 
 def test_1579_one_old_seat_of_four_does_not_move_the_median(tmp_path):
-    w = World(tmp_path, speed=3)
+    w = World(tmp_path, start=False, speed=3)
     for tag, lag in (("GER", 30), ("SOV", 30), ("FRA", 30), ("ENG", 60)):
         w.seat(tag, lag)                                    # 2 and 5 days: 3 and 7 at speed 4
     assert w.run(600) == 3 and not w.game.posts()
@@ -584,7 +587,7 @@ def test_1567_the_hour_comes_from_the_games_log(tmp_path):
 # --- the report ------------------------------------------------------------------------------------
 
 def test_1567_the_totals_give_the_pace_the_reasons_and_the_ages_at_each_speed(tmp_path):
-    w = World(tmp_path)
+    w = World(tmp_path, start=False)
     w.seat("GER", 96)
     w.run(1500)
     w.pacers[0].close()

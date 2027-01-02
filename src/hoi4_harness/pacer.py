@@ -18,6 +18,11 @@ When up, in war. A delay is wall seconds, so an age in game days grows with the 
 a step faster only when the ages of the last minutes, times the ratio of the two paces, stay within
 the same limits (#1579). Asking every seat to be young at the same moment never came true.
 
+The start (#1614). A delay is known only once a save of this game has been read and its pages are
+out. So a war begins at the slowest speed of the pacer's own, and the rules above begin once every
+country at war has moved on to a newer save and newer pages, both within BEHIND. U1599A ran 90 s
+at speed 5 first, 23 game days, and its pictures were old for the next half hour.
+
 How far down. A game hour takes S + w seconds: S is the game's own GAME_SPEED_SECONDS for the
 speed, w what this PC needs for the hour in this game, measured while it runs. No speed is chosen
 that is predicted to run under FLOOR, or that was seen to lately. In the kept war runs (speed 1: 60
@@ -77,8 +82,12 @@ QUIET_DAYS = 10
 #: left out. Twice the longest gap between two saves read in U1459T (270 s): a slow seat is not a
 #: stuck one.
 STUCK_S = 600.0
-#: Seconds between a change and a further step down: a slower game shows in the figures only
-#: once the next save is read.
+#: The longest the start lasts, in running seconds: a country that never gets there is as good as
+#: stuck (STUCK_S), and the ordinary rules take over.
+OPEN_MAX_S = 600.0
+#: Seconds between a step of the pacer's own and a further step down: a slower game shows in the
+#: figures only once the next save is read. A speed somebody else set is no step of its own: the
+#: figures were bad before it (#1614).
 DOWN_WAIT_S = 90.0
 #: Seconds all must keep up before a step up (in war: seconds since the last change); doubled, to
 #: UP_WAIT_MAX_S, each time a step up had to be taken back within RELAPSE_S.
@@ -176,7 +185,7 @@ class Seat:
                 "ages": {k: max(0, v) for k, v in ages.items() if v is not None},
                 # what has to move for a figure to count: its save, its page round, its turn
                 "marks": {"sections": save, "pages": page, "turn": f"{ended} {self._since}"},
-                "busy": bool(r.at_war() and recent), "skip": self._skip()}
+                "busy": bool(r.at_war() and recent), "war": bool(r.at_war()), "skip": self._skip()}
 
 
 # --- the decision --------------------------------------------------------------------------------
@@ -190,6 +199,10 @@ class Controller:
         self._seen: dict[int, tuple[float, float]] = {}     # speed -> (pace, when)
         self._runs: deque = deque(maxlen=WINDOW)    # (seconds, game hours) between running ticks
         self._changed = float("-inf")
+        self._stepped = float("-inf")               # the last change of the pacer's own
+        self.opening = False                        # the start of a game: see ``open``
+        self._open_from = 0.0                       # its first running second,
+        self._first: dict[tuple, str] = {}          # and what each figure's mark was then
         self._raised = float("-inf")
         self._good: float | None = None
         self._ran_s = 0.0                           # running seconds in all
@@ -212,8 +225,15 @@ class Controller:
         seconds, hours = sum(s for s, _ in self._runs), sum(h for _, h in self._runs)
         return hours / 24 / seconds * 3600 if seconds >= MEASURE_S and hours > 0 else None
 
-    def speed_set(self, now: float, up: bool = False) -> None:
-        """The speed is another one from here (this controller's, or anybody's)."""
+    def open(self) -> None:
+        """A game begins: no country's delay is known yet (#1614)."""
+        self.opening, self._open_from = True, self._ran_s
+        self._first.clear()
+
+    def speed_set(self, now: float, up: bool = False, own: bool = False) -> None:
+        """The speed is another one from here (``own``: this controller's, else anybody's)."""
+        if own:
+            self._stepped = now
         self._runs.clear()
         self._war.clear()
         self._changed, self._good, self._over = now, None, None
@@ -295,6 +315,50 @@ class Controller:
         return (self._full() and all(age * ratio <= MEDIAN[m] for m, age in medians.items())
                 and all(age * ratio < BEHIND[m] for _, m, age in self._war))
 
+    def _slowest(self, now: float) -> int | None:
+        """The slowest speed that runs at FLOOR or over; while this PC is not measured, the slowest
+        that could at all. None: every speed runs under it here."""
+        for s in range(1, len(SPEED_SECONDS) + 1):
+            pace = self.expected(s, now)
+            if (predicted(s, 0.0) if pace is None else pace) >= FLOOR:
+                return s
+        return None
+
+    def _waiting_for(self, seats: list[dict]) -> str:
+        """The start: whose newer save or pages are still to come, '' once all are there."""
+        out = []
+        for seat in seats:
+            if seat.get("skip") or not seat.get("war", seat.get("busy")):
+                continue
+            for measure in ("sections", "pages"):
+                key = (seat["tag"], measure)
+                mark = str((seat.get("marks") or {}).get(measure) or "")
+                age = (seat.get("ages") or {}).get(measure)
+                first = self._first.get(key) or self._first.setdefault(key, mark) or mark
+                self._first[key] = first
+                if age is None or mark == first or age > BEHIND[measure]:
+                    out.append(f"{seat['tag']}'s {_NAMES[measure]}")
+        return ", ".join(out)
+
+    def _open(self, now: float, speed: int, seats: list[dict]) -> tuple[int, str] | None:
+        """The start's own rule, or None when it is over or has nothing to say."""
+        if not self.opening:
+            return None
+        ran, left = self._ran_s - self._open_from, self._waiting_for(seats)
+        if (not left and ran >= MEASURE_S) or ran >= OPEN_MAX_S:
+            self.opening = False
+            self._log(f"the start is over after {ran:.0f} s: " + (
+                f"no longer waiting for {left}" if left else
+                "every country at war has read a newer save and has its pages"
+                if self._first else "no country is at war"))
+            return None
+        if not left:
+            return None
+        low = self._slowest(now)
+        if low is not None and speed > low:
+            return low, f"the start: waiting for the first newer picture ({left})"
+        return speed, ""
+
     def decide(self, now: float, speed: int, top: int, seats: list[dict]) -> tuple[int, str]:
         """``(speed, why)``: the speed the game should have now; ``why`` is '' for no change."""
         behind, fine = self.look(seats)
@@ -304,14 +368,18 @@ class Controller:
         over_now = self._full() and late[0] > 1.0
         self._over = (now if self._over is None else self._over) if over_now else None
         pace = self.pace()
+        if pace is not None:
+            self._seen[speed] = (pace, now)
+            self.own_s = max(0.0, _DAYS_AN_HOUR / pace - SPEED_SECONDS[speed - 1])
+            if speed < top and pace < 0.95 * FLOOR:
+                return speed + 1, (f"at speed {speed} this PC runs {pace:.0f} game days an hour, "
+                                   f"under {FLOOR:g}")
+        start = self._open(now, speed, seats)
+        if start is not None:
+            return start
         if pace is None:
             return speed, ""
-        self._seen[speed] = (pace, now)
-        self.own_s = max(0.0, _DAYS_AN_HOUR / pace - SPEED_SECONDS[speed - 1])
-        if speed < top and pace < 0.95 * FLOOR:
-            return speed + 1, (f"at speed {speed} this PC runs {pace:.0f} game days an hour, "
-                               f"under {FLOOR:g}")
-        worst = bool(behind) and now - self._changed >= DOWN_WAIT_S
+        worst = bool(behind) and now - self._stepped >= DOWN_WAIT_S
         if worst or (self._over is not None and now - self._over >= OVER_S):
             over, why = late[0], _median_text(*late[1:])
             if worst:
@@ -551,7 +619,8 @@ class Pacer:
         self._once("")
         self._missed = None
         if rec.get("game") != game or not rec.get("top"):       # another game: nothing set in it yet
-            rec.update(game=game, top=None, speed=None, hand=False, acted=False, sent=None)
+            rec.update(game=game, top=None, speed=None, hand=False, acted=False, sent=None,
+                       opened=False)
             self.controller.speed_set(now)
             self._last = None
         if state.paused or state.speed is None:
@@ -564,6 +633,9 @@ class Pacer:
         if state.speed != self._at:     # also one the record knows: set with the clock command, or
             self.controller.speed_set(now)      # the LLM's tool (``asked``, another process; #1583)
             self._at, self._last = state.speed, None
+        if not rec.get("opened"):       # once a game: an owner that takes over does not start again
+            rec["opened"] = True
+            self.controller.open()
         seats, hour, last = self._seats(), self._hours(), self._last
         self._last = (now, hour, state.speed) if hour is not None else None
         if last is not None and self._last is not None and last[2] == state.speed:
@@ -603,6 +675,8 @@ class Pacer:
     def _set(self, rec: dict, was: int, speed: int, reason: str) -> None:
         now, pace = self._now(), self.controller.pace()
         target = self.controller.expected(speed, now)
+        about = f"about {target:.0f} game days an hour; " if target is not None else ""
+        before = f"it ran {pace:.0f}" if pace is not None else "not measured yet"
         # the record before the command: one whose ack is lost may have landed
         rec.update(speed=speed, acted=True, sent={"from": was})
         try:
@@ -611,13 +685,13 @@ class Pacer:
             if exc.seq is None:
                 rec.update(speed=was, sent=None)
             raise
-        self.controller.speed_set(now, up=speed > was)
+        self.controller.speed_set(now, up=speed > was, own=True)
         self._at = speed
         self._last = None
-        self._log(f"game speed {was} to {speed} (about {target:.0f} game days an hour; it ran "
-                  f"{pace:.0f}): {reason}")
-        self._row("set", was=was, speed=speed, top=rec["top"], why=reason, target=round(target),
-                  pace=round(pace))
+        self._log(f"game speed {was} to {speed} ({about}{before}): {reason}")
+        self._row("set", was=was, speed=speed, top=rec["top"], why=reason,
+                  target=None if target is None else round(target),
+                  pace=None if pace is None else round(pace))
 
     def _total(self, rec: dict) -> None:
         for line in totals(rec):
