@@ -464,6 +464,32 @@ def test_1579_a_seat_file_that_cannot_be_written_is_counted_and_the_tick_goes_on
     assert pacer.totals(rec)[-1] == "seat file writes that failed after every retry: 2 (GER 2)"
 
 
+def test_1583_speed_1_is_never_chosen_whatever_was_seen_there():
+    """U1573B: "game speed 3 to 1 (about 223 game days an hour)": speed 1 cannot run over 75."""
+    c, seat = Controller(), {"tag": "FRA", "busy": True, "ages": {"sections": 20}, "marks": {}}
+    for now in range(0, 30, 5):
+        c.ran(5, 7)                                         # 210 days an hour, put down to speed 1
+        c.decide(now, 1, 5, [{**seat, "ages": {}}])
+    assert c.expected(1, 30) <= 75
+    c.speed_set(30)
+    for now in range(30, 200, 5):
+        c.ran(5, 11)                                        # 330 at speed 3
+        speed, why = c.decide(now, 3, 5, [seat])
+        if speed != 3:
+            break
+    assert speed == 2 and "FRA's sections" in why
+
+
+def test_1583_a_speed_set_by_command_starts_the_figures_anew(tmp_path):
+    w = World(tmp_path, own_s=0.24, speed=1)
+    _, ger = w.seat("GER", 10)
+    w.run(40)
+    w.game.speed = 4                                        # as `hoi4-harness clock speed 5` does:
+    pacer.asked(w.folder, 5, command=True)                  # the command, then the record
+    w.run(25)
+    assert ger.controller.pace() == pytest.approx(625, rel=0.1)
+
+
 def test_1567_a_command_that_did_not_take_is_sent_again_and_is_nobodys_hand(tmp_path):
     w = World(tmp_path)
     _, p = w.seat("GER", 96)

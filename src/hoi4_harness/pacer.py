@@ -221,10 +221,11 @@ class Controller:
             self._raised = now
 
     def expected(self, speed: int, now: float) -> float | None:
-        """Game days an hour at ``speed``: as seen there lately, else from what an hour costs."""
+        """Game days an hour at ``speed``: as seen there lately, else from what an hour costs. Never
+        more than the game's own seconds per hour allow: speed 1 cannot run over 75 (#1583)."""
         pace, at = self._seen.get(speed, (0.0, float("-inf")))
         if now - at <= SEEN_S:
-            return pace
+            return min(pace, predicted(speed, 0.0))
         return predicted(speed, self.own_s) if self.own_s is not None else None
 
     def _counted(self, seat: dict, measure: str) -> bool:
@@ -448,6 +449,7 @@ class Pacer:
         self.me = f"{os.getpid()}-{self.tag}"
         self.controller = Controller(self._log)
         self._last: tuple | None = None             # (time, hour, speed) of the last running tick
+        self._at: int | None = None                 # the speed the controller's figures are of
         self._said = ""
         self._missed: float | None = None           # since when the game has not answered
         self._gone: set[str] = set()
@@ -559,6 +561,9 @@ class Pacer:
             self._other_speed(rec, state.speed, now)
         elif rec.get("sent"):
             rec.update(sent=None, retried=False)                # the last command took
+        if state.speed != self._at:     # also one the record knows: set with the clock command, or
+            self.controller.speed_set(now)      # the LLM's tool (``asked``, another process; #1583)
+            self._at, self._last = state.speed, None
         seats, hour, last = self._seats(), self._hours(), self._last
         self._last = (now, hour, state.speed) if hour is not None else None
         if last is not None and self._last is not None and last[2] == state.speed:
@@ -607,6 +612,7 @@ class Pacer:
                 rec.update(speed=was, sent=None)
             raise
         self.controller.speed_set(now, up=speed > was)
+        self._at = speed
         self._last = None
         self._log(f"game speed {was} to {speed} (about {target:.0f} game days an hour; it ran "
                   f"{pace:.0f}): {reason}")
