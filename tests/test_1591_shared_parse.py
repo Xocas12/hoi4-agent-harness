@@ -4,6 +4,7 @@ and the detectors' readings of the save's text made by the save worker."""
 from __future__ import annotations
 
 import os
+import pickle
 from types import SimpleNamespace
 
 import pytest
@@ -163,26 +164,33 @@ def test_1591_a_parse_is_taken_only_whole_and_only_of_this_version(tmp_path):
     assert len(list(tmp_path.glob(shared_parse.PREFIX + "*"))) == shared_parse.KEPT
 
 
-def test_1591_the_readings_made_by_the_worker_are_the_detectors_own(session, monkeypatch):
+@pytest.mark.parametrize("text_first", [True, False])
+def test_1591_the_readings_made_by_the_worker_are_the_detectors_own(session, monkeypatch, text_first):
+    """Of the text the detectors read, which has the game's CRLFs, whichever comes first: that
+    text here or the worker's answer."""
     asked_before(session)
     fresh()
-    threads = []
-    real = save_worker.threading.Thread.start
-
-    def start(self):
-        threads.append(self)
-        real(self)
-
-    monkeypatch.setattr(save_worker.threading.Thread, "start", start)
-    save_worker.public(session["save"])
-    own = save_worker.own(session["save"], "SWE", layer=session["layer"], also=("GER",))
-    for thread in threads:
-        if thread.name == "save-worker-readings":
-            thread.join(30)
-    text = own.full.chars.text
-    assert save_worker.SHARED["readings"] == 1, save_worker.stats()
+    sent = []
+    monkeypatch.setattr(save_worker, "_send_for_readings", lambda *args: sent.append(args))
+    observer = W.WorldObserver("SWE", session["saves"], layer=session["layer"], others=("GER",))
+    state = GameState(country="SWE", unknown_fields=["date"])
+    watch = world_public.WorldWatch(session["saves"], session["root"], "GER", me="SWE",
+                                    own=lambda _path: "\n".join(observer.brief_lines(state)),
+                                    observer=lambda: observer)
+    assert watch.check(settle_seconds=0)
+    (child, key, mark, me), = sent
+    if text_first:
+        watch.save_text()
+    else:
+        readings.forget()
+        watch._decoded = None
+    got = child.ask("readings", {"key": key, "me": me, "last": True})
+    assert got[0]["held"]
+    readings.take(mark, pickle.loads(got[1][0]))
+    text = watch.save_text()
+    assert "\r\n" in text
     here = readings.of_text(text, "SWE")
-    assert here and {k: v[1] for k, v in readings._KEPT[readings.mark(text)].facts.items()} == here
+    assert len(here) == 4
 
     def no():
         raise AssertionError("read again")

@@ -220,14 +220,15 @@ def _op_own(state: dict, meta: dict, blobs: list):
 
 def _op_readings(state: dict, meta: dict, blobs: list):
     """#1591: what the detectors read from a save's text and the country's tag alone
-    (readings.of_text), of the save the last read left here. Nothing when that is another."""
+    (readings.of_text), of the save the last read left here. Nothing when that is another. The
+    text is the one they read, with the game's line ends (savegame.as_written)."""
     from . import readings
     from .adapters import savegame as sg
 
-    held = sg.held_text()
-    if held is None or held[0] != meta["key"]:
+    held = sg.held_bytes()
+    if held is None or held[0] != meta["key"] or held[1][:2] == b"PK":
         return {"held": False}, []
-    return {"held": True}, [pickle.dumps(readings.of_text(held[1], meta["me"]),
+    return {"held": True}, [pickle.dumps(readings.of_text(sg.as_written(held[1]), meta["me"]),
                                          protocol=pickle.HIGHEST_PROTOCOL)]
 
 
@@ -817,7 +818,7 @@ def _from_ahead(path, wanted: tuple, mark: tuple | None) -> _Ahead | None:
     return ahead
 
 
-def _send_for_readings(child: _Child, key: tuple, text: str, me: str) -> None:
+def _send_for_readings(child: _Child, key: tuple, mark: tuple, me: str) -> None:
     """Have the child read for the detectors what it can (_op_readings), while the pass goes on
     with the header here. A detector that comes before the answer reads for itself."""
     def run() -> None:
@@ -826,7 +827,7 @@ def _send_for_readings(child: _Child, key: tuple, text: str, me: str) -> None:
         try:
             got = child.ask("readings", {"key": key, "me": me, "last": True})
             if got is not None and got[0].get("held"):
-                readings.take(text, pickle.loads(got[1][0]))
+                readings.take(mark, pickle.loads(got[1][0]))
                 SHARED["readings"] += 1
         except Exception as exc:  # noqa: BLE001 - the detectors read for themselves
             child.error = f"readings: {type(exc).__name__}: {exc}"
@@ -881,9 +882,8 @@ def own(path, me: str, *, layer=None, also=(), division_names=None, mark=None):
         return None
     if ahead is not None:
         SHARED["ahead"] += 1
-        text = getattr(getattr(getattr(world, "full", None), "chars", None), "text", None)
-        if text:
-            _send_for_readings(child, key, text, me)
+        if mark is not None:
+            _send_for_readings(child, key, mark, me)
     _note(child, "own", began, answered, meta)
     return world
 

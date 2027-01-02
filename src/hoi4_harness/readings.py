@@ -115,17 +115,47 @@ def of_text(text: str, me: str) -> dict:
     return out
 
 
-def take(text: str, found: dict) -> None:
-    """Keep ``found`` (of_text, made of this very text in another process) as if read here."""
+#: The newest save whose text was decoded here, and the newest the save worker sent readings
+#: of, each with the watch's mark of it: whichever comes second brings the two together.
+_TEXT_IS: tuple | None = None                    # (mark of the save, (length, hash), id)
+_SENT: tuple | None = None                       # (mark of the save, of_text's answer)
+
+
+def text_is(save: tuple, text: str) -> None:
+    """The detectors' text of the save the watch marks ``save``. They read it with the line ends
+    the game wrote, so the worker's readings are of that form too (save_worker._op_readings)."""
+    global _TEXT_IS
     if not text or not on():
         return
-    at = mark(text)
+    named = (save, mark(text), id(text))
+    with _LOCK:
+        _TEXT_IS = named
+        sent = _SENT
+    if sent is not None and sent[0] == save:
+        _take(named, sent[1])
+
+
+def take(save: tuple, found: dict) -> None:
+    """Keep ``found`` (of_text, made in another process) for the save marked ``save`` as if it
+    were read here."""
+    global _SENT
+    with _LOCK:
+        _SENT = (save, found)
+        named = _TEXT_IS
+    if named is not None and named[0] == save:
+        _take(named, found)
+
+
+def _take(named: tuple, found: dict) -> None:
+    if not on():
+        return
+    _save, at, ident = named
     with _LOCK:
         of = _KEPT.get(at)
         if of is None:
             while len(_KEPT) >= TEXTS_KEPT:
                 _KEPT.pop(next(iter(_KEPT)), None)
-            of = _KEPT[at] = _Of(id(text))
+            of = _KEPT[at] = _Of(ident)
         for key, answer in found.items():
             of.facts.setdefault(key, ((), answer))
 
@@ -138,8 +168,10 @@ def texts_kept() -> int:
 
 def forget() -> None:
     """Let every reading go (a test starts from nothing)."""
+    global _TEXT_IS, _SENT
     with _LOCK:
         _KEPT.clear()
+        _TEXT_IS = _SENT = None
 
 
 @hooks.by_text
