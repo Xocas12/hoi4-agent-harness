@@ -759,6 +759,11 @@ def _normalise(result) -> tuple[bool, float, list[str], str]:
 LOOK_BOUND_S = 20.0
 #: #1572: a tool call slower than this says in the log where its seconds went.
 SLOW_TOOL_S = 2.0
+#: #1612: the tools whose arguments go to the log whole (up to this many characters): what the
+#: model staged, dropped or changed in its plan. U1599A's grade could not quote the rule SOV's
+#: model wrote for wing 551 (rule air_fix): only the staging's summary was kept.
+PLAN_TOOLS = ("add_rule", "drop_rule")
+ARGS_LOG_CHARS = 6000
 #: How many looks keep their last answer for a look the bound stops (#637).
 LAST_LOOKS = 64
 
@@ -917,6 +922,13 @@ class ToolHost:
         self._timings.append((strip_tool_prefix(name), took))
         self._log(f"tool {name}: {'refused' if outcome.is_error else 'ok'} in {took:.2f} s: "
                   f"{outcome.text[:160]}")
+        if strip_tool_prefix(name) in PLAN_TOOLS:
+            try:
+                text = json.dumps(args, ensure_ascii=False, sort_keys=True, default=str)
+            except (TypeError, ValueError):
+                text = repr(args)
+            cut = "" if len(text) <= ARGS_LOG_CHARS else f" ... ({len(text)} characters in all)"
+            self._log(f"tool {name}: as the model gave it: {text[:ARGS_LOG_CHARS]}{cut}")
         if took >= SLOW_TOOL_S:
             parts = [f"{queued:.2f} s before the call was taken up"]
             spent = getattr(self._spent, "look", None) if strip_tool_prefix(name) == "look" else None
