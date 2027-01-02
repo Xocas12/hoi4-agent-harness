@@ -56,6 +56,18 @@ WAIT_S = 30.0
 _PLAYER = re.compile(r'(?m)^player="([A-Z][A-Z0-9]{2})"')
 
 
+def parsing(tag: str, *, first: bool = True):
+    """``with parsing(tag):`` around what a route makes of a save's text (its own parse of the
+    75 MB, up to a second): a heavy job with its turn (heavy.py, #1553). ``first``: for an
+    order, at the front of the line and for two seconds at the most; False for a standing
+    pass. Asked for right after ``_save`` gave its turn back, a first one has the turn again
+    before any job that waited behind, so an order's read and its parse run back to back."""
+    from . import heavy
+
+    return heavy.turn(f"{tag}'s parse of a save for " + ("an order" if first else "a standing pass"),
+                      first=first)
+
+
 @dataclass(frozen=True)
 class Pending:
     """One ``event`` of the save's ``pending_events``."""
@@ -363,8 +375,17 @@ class EventRoute(_Route):
 
     def _save(self, channel) -> str:
         """The text of a save written now (prodcmd's rule: asked for, waited for until it stops
-        growing, whole)."""
-        from . import save_guard
+        growing, whole).
+
+        The read is a heavy job and takes a turn (heavy.py, #1553), after the wait for the game
+        to write the save: nothing is computed here meanwhile. It is a read for an order, so it
+        goes to the front of the line and waits two seconds at the most (``parsing`` is the
+        same for what the caller makes of the text: asked for right after this turn is given
+        back, it is at the front again, before any job that waited behind). The text is the one
+        every reader of this save in the process shares (savegame.opened_text), read through a
+        shared handle (#1554)."""
+        from . import heavy, save_guard
+        from .adapters import savegame as sg
 
         # #1455: what a wing or fleet read asks for (AirNavyRoute._read); nothing for the others
         ask = getattr(getattr(self, "_ask", None), "now", None) or {}
@@ -379,15 +400,18 @@ class EventRoute(_Route):
             raise self._later(f"the game did not take the save request ({ack.refused or 'refused'})")
         if saved.path is None:
             raise self._later("the game did not write the save that was asked for")
-        try:
-            text = saved.path.read_text(encoding="utf-8", errors="replace")
-        except OSError as exc:
-            raise self._later(f"the save could not be read ({exc})") from exc
-        if not text.startswith("HOI4txt"):
-            raise NotNow("the save is not text: its pending events cannot be read")
-        if not whole(text):
-            raise self._later("the save was not whole when it was read")
-        return text
+        first = getattr(getattr(self, "_ask", None), "first", True)
+        what = f"{getattr(self, 'tag', '?')}'s read of a save for "
+        with heavy.turn(what + ("an order" if first else "a standing pass"), first=first):
+            try:
+                text = sg.opened_text(saved.path)
+            except OSError as exc:
+                raise self._later(f"the save could not be read ({exc})") from exc
+            if not text.startswith("HOI4txt"):
+                raise NotNow("the save is not text: its pending events cannot be read")
+            if not whole(text):
+                raise self._later("the save was not whole when it was read")
+            return text
 
     def _answer(self) -> tuple[list[str], bool]:
         """Post the standing answers that have a pending event of this country. ``(what was
@@ -401,7 +425,8 @@ class EventRoute(_Route):
         self.player = player(text) or ""        # a save that names no player: not ours to answer
         if self.player != self.tag:
             raise NotNow(self._ai_run())
-        mine = [p for p in pending_events(text) if p.country == self.tag]
+        with parsing(self.tag):
+            mine = [p for p in pending_events(text) if p.country == self.tag]
         todo = [p for p in mine if p.event in self.standing]
         if not todo:
             raise NotNow(f"none of {self.tag}'s {len(mine)} pending event(s) is one that was answered",
@@ -943,7 +968,8 @@ class FocusRoute(_Route):
         fid = self.standing
         channel = self._ready()
         text = self._save(channel)
-        state = focus_state(text, self.tag)
+        with parsing(self.tag):
+            state = focus_state(text, self.tag)
         if state is None:
             raise NotNow(f"the save has no country {self.tag}")
         if state.current == fid:
@@ -1140,7 +1166,8 @@ class DoctrineRoute(_Route):
         try:
             channel = self._ready()
             text = self._save(channel)
-            state = doctrine_state(text, self.tag)
+            with parsing(self.tag):
+                state = doctrine_state(text, self.tag)
             if state is None:
                 raise NotNow(f"the save has no doctrine record for {self.tag}")
             name, values = plan_doctrine(ident, self.known() or {}, state)
@@ -1310,7 +1337,8 @@ class RaidRoute(_Route):
         try:
             channel = self._ready()
             text = self._save(channel)
-            world = raid_plan.world(text, self.tag)
+            with parsing(self.tag):
+                world = raid_plan.world(text, self.tag)
             known = {r.id for r in world.raids if r.tag == self.tag}
             note = ""
             if name == "plan_raid":
@@ -1500,8 +1528,8 @@ class RaidRoute(_Route):
     def _saved(self) -> tuple[list, str]:
         """#1502 W1: the raids on us from the newest save on disk, once per save, compared with
         the last one read here (projects_raids.feed_save), not with the tree's builds."""
-        from . import fresh_save, projects_raids
-        from .shared_read import read_shared
+        from . import fresh_save, heavy, projects_raids
+        from .adapters import savegame as sg
 
         path = fresh_save.newest_save(self.autosave.parent)
         if path is None or path.stem.endswith("_temp"):
@@ -1512,20 +1540,23 @@ class RaidRoute(_Route):
             return [], ""
         if mark == getattr(self, "_fed_mark", None):
             return [], ""
-        try:
-            # shared: never in the way of the game renaming or removing it (#1467)
-            text = read_shared(path).replace(b"\r\n", b"\n").decode("utf-8", errors="replace")
-        except OSError as exc:
-            return [], self._why_not(f"incoming raids: the save {path.name} not read: {exc}", "save")
         from .prodcmd import whole
 
-        if not text.startswith("HOI4txt") or not whole(text):
-            return [], self._why_not(f"incoming raids: the save {path.name} is not a whole text save",
-                                    "save")
-        self._fed_mark = mark
-        out = projects_raids.feed_save(text, self.tag, self.index)
-        return out, (f"incoming raids from the save {path.name} ({projects_raids.save_date(text)}): "
-                     f"{len(out)} new")
+        # #1553: a heavy job like the others, and the text every reader of this save shares
+        with heavy.turn(f"{self.tag}'s raid warning's read of a save"):
+            try:
+                # shared: never in the way of the game renaming or removing it (#1467)
+                text = sg.loose_text(path)
+            except OSError as exc:
+                return [], self._why_not(f"incoming raids: the save {path.name} not read: {exc}",
+                                        "save")
+            if not text.startswith("HOI4txt") or not whole(text):
+                return [], self._why_not(
+                    f"incoming raids: the save {path.name} is not a whole text save", "save")
+            self._fed_mark = mark
+            out = projects_raids.feed_save(text, self.tag, self.index)
+            return out, (f"incoming raids from the save {path.name} "
+                         f"({projects_raids.save_date(text)}): {len(out)} new")
 
     def read_saves(self, date: str | None = None) -> tuple[list, str]:
         """#1502: the save half of :meth:`warn`: the newest save on disk, once (``date`` unused:
@@ -1673,7 +1704,9 @@ class RaidRoute(_Route):
         from . import raid_plan
 
         try:
-            world = raid_plan.world(self._save(channel), self.tag)
+            text = self._save(channel)
+            with parsing(self.tag):
+                world = raid_plan.world(text, self.tag)
         except Exception as exc:  # noqa: BLE001 - posted all the same
             return f"the save after it could not be read ({exc})"
         mine = [r for r in world.raids if r.tag == self.tag]
@@ -1734,19 +1767,20 @@ class AirNavyRoute(_Filter, _Route):
     _stamp = EventRoute._stamp
     _save = EventRoute._save
 
-    def _read(self, channel, need) -> str:
+    def _read(self, channel, need, *, first: bool = True) -> str:
         """The text of a save asked for after ``need`` (save_guard.Need). With nobody playing, a
         save another request asked for since then serves, and these reads wait their turn
         (#1455: two saves an order, each stopping the game while it is written, were three
         quarters of a four-country game's wall time). With a person: a save of its own, as
-        before."""
+        before. ``first`` False: the standing pass's read, which waits for its heavy turn like
+        any other job (an order's read goes to the front of the line, #1553)."""
         # (setdefault: a route put together without __init__, as some tests do, has none yet)
         ask = self.__dict__.setdefault("_ask", threading.local())
-        ask.now = {"need": need, "spaced": True}
+        ask.now, ask.first = {"need": need, "spaced": True}, first
         try:
             return self._save(channel)
         finally:
-            ask.now = None
+            ask.now, ask.first = None, True
 
     def _layout(self, name: str) -> dict:
         lay = self.layouts if self.layouts is not None else cmdchannel.load_layouts()
@@ -1865,7 +1899,8 @@ class AirNavyRoute(_Filter, _Route):
             channel = self._ready()
             # no older than this process's last post: what an order before this one changed shows
             text = self._read(channel, save_guard.since_post())
-            world = anc.world(text, self.tag)
+            with parsing(self.tag):
+                world = anc.world(text, self.tag)
             self._fleets(world)
             plan = (anc.plan_wing(args, world, self.index, text, self.tag) if domain == "air"
                     else anc.plan_fleet(args, world, self.index))
@@ -1950,7 +1985,9 @@ class AirNavyRoute(_Filter, _Route):
         if plan.check is not None and plan.check[0] == "deploy":
             # #1503: the wing this made is held once a save shows it for certain
             try:
-                world = anc.world(self._read(channel, save_guard.now()), self.tag)
+                text = self._read(channel, save_guard.now())
+                with parsing(self.tag):
+                    world = anc.world(text, self.tag)
             except Exception as exc:  # noqa: BLE001 - posted all the same
                 return (f"the save after it could not be read ({exc}); the new wing is held from "
                         "the game's AI once a save shows it")
@@ -1966,7 +2003,9 @@ class AirNavyRoute(_Filter, _Route):
             return "the next save is not read for this one"
         try:
             # asked for after the order's ack (and what followed it): never a save from before
-            world = anc.world(self._read(channel, save_guard.now()), self.tag)
+            text = self._read(channel, save_guard.now())
+            with parsing(self.tag):
+                world = anc.world(text, self.tag)
         except Exception as exc:  # noqa: BLE001 - posted all the same
             return f"the save after it could not be read ({exc})"
         if plan.check[0] == "split":
@@ -2074,7 +2113,9 @@ class AirNavyRoute(_Filter, _Route):
         out: list[str] = []
         try:
             channel = self._ready()
-            world = anc.world(self._read(channel, save_guard.since_post()), self.tag)
+            text = self._read(channel, save_guard.since_post(), first=False)
+            with parsing(self.tag, first=False):
+                world = anc.world(text, self.tag)
             self._fleets(world)
             back, self._back = self._back, False
             with self.book.lock:

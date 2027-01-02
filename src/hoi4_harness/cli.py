@@ -578,7 +578,9 @@ def cmd_ai_intent(args: argparse.Namespace) -> int:
     if not args.save:
         print("ai-intent: --save PATH is needed", file=sys.stderr)
         return 1
-    text = Path(args.save).read_text(encoding="utf-8", errors="replace")
+    from .shared_read import text_shared
+
+    text = text_shared(Path(args.save))          # a save: never in the game's way (#1554)
     version = AI.save_version(text) or "unknown"
     order = country_order(text)
     if args.calibrate:

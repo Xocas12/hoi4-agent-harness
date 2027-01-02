@@ -116,8 +116,8 @@ def read_newer(folder: Path, since: str, today: str, born: float) -> str:
     """The text of the newest save in ``folder`` when it is later than the day ``since``, not later
     than ``today`` and written after ``born`` (epoch seconds); else ''."""
     from . import game_calendar
+    from .adapters.savegame import loose_text
     from .prodcmd import whole
-    from .shared_read import read_shared
 
     path = newest_save(folder)
     try:
@@ -126,8 +126,9 @@ def read_newer(folder: Path, since: str, today: str, born: float) -> str:
         date = file_date(path)
         if not date or date <= since[:10] or (game_calendar.parse(today) and date > today[:10]):
             return ""
-        # shared: never in the way of the game removing or renaming it (#1467)
-        text = read_shared(path).replace(b"\r\n", b"\n").decode("utf-8", errors="replace")
+        # shared: never in the way of the game removing or renaming it (#1467); and the text
+        # every reader of this save in the process shares (#1553)
+        text = loose_text(path)
     except OSError:
         return ""
     return text if text.startswith("HOI4txt") and whole(text) else ""

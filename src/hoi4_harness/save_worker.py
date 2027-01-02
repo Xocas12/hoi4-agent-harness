@@ -625,11 +625,16 @@ def public(path):
     child = _child_for(path)
     if child is None:
         return None
+    from . import heavy
     from .adapters import savegame as sg
 
     held = sg.held_bytes()
     began = time.perf_counter()
-    answer = child.ask("public", {"path": str(path), "have": held[0] if held else None})
+    # #1553: the child computes, this process waits: a heavy turn held here goes to another job
+    # for as long. Around the whole ask, the child's lock included: a job that holds the turn
+    # never waits for that lock with it.
+    with heavy.away():
+        answer = child.ask("public", {"path": str(path), "have": held[0] if held else None})
     answered = time.perf_counter()
     if answer is None:
         _failed(child)
@@ -651,12 +656,15 @@ def own(path, me: str, *, layer=None, also=(), division_names=None):
     child = _child_for(path)
     if child is None:
         return None
+    from . import heavy
     from .adapters import savegame as sg
 
     held = sg.held_bytes()
     began = time.perf_counter()
-    answer = child.ask_own(layer, division_names, {"path": str(path), "me": me, "also": tuple(also),
-                                                   "have": held[0] if held else None})
+    with heavy.away():                  # as in public (#1553)
+        answer = child.ask_own(layer, division_names,
+                               {"path": str(path), "me": me, "also": tuple(also),
+                                "have": held[0] if held else None})
     answered = time.perf_counter()
     if answer is None:
         _failed(child)

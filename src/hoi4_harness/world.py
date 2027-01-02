@@ -808,8 +808,9 @@ def read_world(path: Path, me: str, *, layer=None, also: tuple[str, ...] = (),
     or named in ``also`` (its enemies, the person's country), up to MAX_COUNTRIES."""
     started = time.time()
     path = Path(path)
-    with path.open("rb") as handle:
-        magic = handle.read(8)
+    from .shared_read import read_shared
+
+    magic = read_shared(path, 8)                         # never in the game's way (#1467)
     if magic.startswith(b"HOI4bin") or bytes(1) in magic:
         raise ValueError(f"{path.name} is a binary save: set save_as_binary=no in settings.txt")
     text = sg.read_text(path)

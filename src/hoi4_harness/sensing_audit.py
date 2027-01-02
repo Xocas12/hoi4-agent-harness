@@ -14,6 +14,8 @@ import re
 from dataclasses import dataclass
 from pathlib import Path
 
+from .shared_read import text_shared
+
 #: Saves this many days older than the wake are too old to judge it by.
 MAX_SAVE_AGE = 31
 
@@ -147,7 +149,7 @@ def audit(run_dir: Path, save_dir: Path, me: str, limit: int = 0) -> list[dict]:
         if age > MAX_SAVE_AGE:
             continue
         if path not in cache:
-            cache[path] = facts(path.read_text(encoding="utf-8", errors="replace"), me)
+            cache[path] = facts(text_shared(path), me)  # a save: never in the game's way (#1554)
         missed = [f.what for f in cache[path] if not f.said(brief)]
         rows.append({"date": when, "save": path.name, "save_age": age,
                      "facts": len(cache[path]), "missed": missed})

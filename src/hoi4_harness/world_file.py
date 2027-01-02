@@ -1669,16 +1669,29 @@ def _save_of(ctx) -> str:
     return save if save and save != getattr(ctx, "date", "") else ""
 
 
-def page_sections(ctx: PageContext, reserved=()) -> list[Section]:
+def page_sections(ctx: PageContext, reserved=(), between=None) -> list[Section]:
     """Every registered page's sections. A page may write only its own path, or files under its
     own folder, never a built-in section's path (``reserved``): a page registered as
-    ``navy.md`` returning ``{"INDEX.md": ...}`` is dropped and named in an error file."""
+    ``navy.md`` returning ``{"INDEX.md": ...}`` is dropped and named in an error file.
+    ``between`` is called after each page (a build hands its heavy turn on there, #1553)."""
     load_pages()
     reserved = set(reserved) | {INDEX, EVENTS}
     out: list[Section] = []
     for path, render in list(_PAGES.items()):
         out += render_page(ctx, path, render, reserved)
+        if between is not None:
+            between()
     return out
+
+
+def _handed_on(seconds: dict) -> None:
+    """Between two parts of a build (#1553): the heavy turn goes to whoever waits for it. What
+    that took is the build's 'heavy turn' part, not a part of the work around it."""
+    from . import heavy
+
+    waited = heavy.pause()
+    if waited >= heavy.COUNTED_S:
+        seconds["heavy turn"] = seconds.get("heavy turn", 0.0) + waited
 
 
 def render_page(ctx: PageContext, path: str, render, reserved) -> list[Section]:
@@ -2657,10 +2670,18 @@ class WorldFile:
     # -- building --------------------------------------------------------------------------
 
     def refresh(self) -> Report:
-        """Read, build, write. Safe to call from one thread at a time (``start`` does)."""
+        """Read, build, write. Safe to call from one thread at a time (``start`` does). A heavy
+        job of the process (heavy.py, #1553): one at a time, so the watch's listener and the
+        log pass are never inside it together; inside a job that has the turn already (the
+        watch's save pass, the log pass) this takes nothing."""
+        from . import heavy
+
         seconds: dict[str, float] = {}
-        src = self.read(seconds)
-        return self.build(src, seconds)
+        with heavy.turn(f"{self.me or 'the tree'}'s tree build") as turn:
+            if getattr(turn, "waited", 0.0) >= heavy.COUNTED_S:
+                seconds["heavy turn"] = turn.waited
+            src = self.read(seconds)
+            return self.build(src, seconds)
 
     def _signature(self, src: Sources) -> tuple:
         """What the save-only sections depend on: the save, the ledger, the wars, the date."""
@@ -2692,8 +2713,11 @@ class WorldFile:
 
     def build(self, src: Sources, seconds: dict[str, float] | None = None) -> Report:
         seconds = seconds if seconds is not None else {}
-        started = time.time()
+        started, before = time.time(), seconds.get("heavy turn", 0.0)
         built = sections(src, self._section_cache, self._signature(src))
+        # #1553: between two parts of a build (no lock is held at any of these points) the
+        # heavy turn goes to whoever waits for it
+        _handed_on(seconds)
         ctx = self._context(src)
         base = {s.path for s in built}
         if self.pages == "after":
@@ -2703,13 +2727,16 @@ class WorldFile:
                         for sec in self._page_secs[page] if sec.path not in base]
             built += held                 # each as the page last rendered it, with its own date
         else:
-            built += page_sections(ctx, base)
+            built += page_sections(ctx, base, between=lambda: _handed_on(seconds))
         from . import alerts as A
 
-        self.alerts = A.run(self._prev_ctx, ctx)
+        _handed_on(seconds)
+        self.alerts = A.run(self._prev_ctx, ctx, between=lambda: _handed_on(seconds))
         self._prev_ctx = ctx
         src.alerts = self.alerts
-        seconds["render"] = time.time() - started
+        _handed_on(seconds)
+        # (what the build waited for its turn is a part of its own, not the render's)
+        seconds["render"] = time.time() - started - (seconds.get("heavy turn", 0.0) - before)
         started = time.time()
         with self._lock:
             if self._rewound(src):
@@ -2825,6 +2852,15 @@ class WorldFile:
         done. False when a newer job took its place (the rest are rendered from that one). A page
         rendered while the observer moved to another save is dropped, never published: no page
         mixes two saves."""
+        from . import heavy
+
+        # #1553: the pages are a heavy job with its turn, handed on after each page
+        with heavy.turn(f"{self.me or 'the tree'}'s tree pages"):
+            return self._run_pages_in_turn(job)
+
+    def _run_pages_in_turn(self, job) -> bool:
+        from . import heavy
+
         ctx, base, pictured = job
         with self._lock:
             if self._page_round[0] != pictured or not self._page_order(self._page_round[1]):
@@ -2832,6 +2868,7 @@ class WorldFile:
             done = self._page_round[1]
         began, times = time.time(), []
         while not self._stop.is_set():
+            heavy.pause()
             order = self._page_order(done)
             if not order:
                 break
@@ -3240,9 +3277,10 @@ class WorldFile:
 
     def _draw_maps(self) -> None:
         try:
-            from . import mapmodes
+            from . import heavy, mapmodes
         except ImportError:
             return
+        heavy.pause()                   # #1553: before the maps the turn goes to whoever waits
         world = getattr(self._observer, "world", None)
         path = getattr(world, "path", None)
         if path is None:

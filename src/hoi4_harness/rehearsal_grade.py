@@ -112,8 +112,10 @@ def date_hours(date: str) -> int | None:
 
 def save_date(path: Path) -> str | None:
     """The in-game date in a text save's header, as ``YYYY-MM-DD``."""
+    from .shared_read import open_text_shared
+
     try:
-        with open(path, encoding="utf-8", errors="replace") as fh:
+        with open_text_shared(path) as fh:       # a save: never in the game's way (#1554)
             head = fh.read(4096)
     except OSError:
         return None
@@ -335,7 +337,9 @@ class Run:
         key = ("text", str(path))
         if key not in self._cache:
             try:
-                self._cache[key] = Path(path).read_text(encoding="utf-8", errors="replace")
+                from .shared_read import text_shared
+
+                self._cache[key] = text_shared(Path(path))       # a save, or any text (#1554)
             except OSError:
                 self._cache[key] = ""
         return self._cache[key]

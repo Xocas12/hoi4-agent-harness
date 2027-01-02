@@ -861,8 +861,10 @@ class CampaignSupervisor(Supervisor):
             if saves:
                 found = None
                 try:
-                    with open(self.saves.save_dir / saves[0]["name"], "rb") as handle:
-                        head = handle.read(4096).decode("utf-8", errors="replace")
+                    from ..shared_read import read_shared
+
+                    head = read_shared(self.saves.save_dir / saves[0]["name"],
+                                       4096).decode("utf-8", errors="replace")    # #1467
                     m = re.search(r'^difficulty="?(\w+)"?', head, re.M)
                     found = m.group(1) if m else None
                 except OSError:

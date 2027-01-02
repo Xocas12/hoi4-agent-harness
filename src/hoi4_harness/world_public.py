@@ -1284,6 +1284,8 @@ def changes(before: list[str], after: list[str], renamed: dict[str, str] | None 
 #: A save that fails to read is tried this many times, then left until it changes (a 70 MB
 #: save takes ~30 s to parse, on the PC the person plays on).
 MAX_TRIES = 3
+#: The part of a pass that is its wait for the process's heavy turn (heavy.py, #1553).
+HEAVY_PART = "heavy turn"
 
 
 def newest_save(save_dir: Path, game_date: str | None = None) -> Path | None:
@@ -1685,21 +1687,26 @@ class WorldWatch:
     def prewarm(self, views=PREWARM) -> list[str]:
         """Render the usual screens for the save just read, one after another in this thread
         (never a second parser beside it). Stops when a newer save appears. A look that comes
-        meanwhile renders on its own and does not wait."""
+        meanwhile renders on its own and does not wait. One heavy job with its turn (#1553),
+        handed on between two screens when another job waits."""
+        from . import heavy
+
         key = self._seen
         done: list[str] = []
         started = time.time()
         self.reading = key
-        for view, ident in views:
-            if self._stop.is_set() or self._seen != key or self._newer_than(key):
-                break
-            if self.cache.has(key, view, self._slot(view, ident)):
-                continue
-            try:
-                self.query(view, ident)
-            except Exception:  # noqa: BLE001 - a screen that fails is rendered when asked
-                continue
-            done.append(view)
+        with heavy.turn(f"{self.me or 'the watch'}'s usual screens"):
+            for view, ident in views:
+                if self._stop.is_set() or self._seen != key or self._newer_than(key):
+                    break
+                if self.cache.has(key, view, self._slot(view, ident)):
+                    continue
+                try:
+                    self.query(view, ident)
+                except Exception:  # noqa: BLE001 - a screen that fails is rendered when asked
+                    continue
+                done.append(view)
+                heavy.pause()
         self.reading = None
         self.prewarmed, self.prewarm_seconds = done, time.time() - started
         return done
@@ -1801,12 +1808,29 @@ class WorldWatch:
     def _pass(self, path: Path, mark: tuple, settle_seconds: float,
               superseded: bool = False, began: float | None = None,
               took: dict[str, float] | None = None) -> bool:
-        """Read the save ``mark`` names and publish it (check)."""
+        """Read the save ``mark`` names and publish it (check).
+
+        The pass is one of the process's heavy jobs and takes its turn among them (heavy.py,
+        #1553). Between two of its parts the turn goes to whoever waits for it, and so it does
+        while the save worker's child parses. What it waited is in the parts as 'heavy turn'."""
+        from . import heavy
+
+        began = began or time.time()
+        took = {} if took is None else took
+        with heavy.turn(f"{self.me or 'the watch'}'s save pass") as turn:
+            waited = getattr(turn, "waited", 0.0)
+            if waited >= heavy.COUNTED_S:
+                took[HEAVY_PART] = took.get(HEAVY_PART, 0.0) + waited
+            return self._pass_in_turn(path, mark, settle_seconds, superseded, began, took)
+
+    def _pass_in_turn(self, path: Path, mark: tuple, settle_seconds: float, superseded: bool,
+                      began: float, took: dict[str, float]) -> bool:
+        """``_pass`` with the heavy turn taken."""
+        from . import heavy
+
         if self._older(path, mark):
             return False
         self.reading = mark
-        began = began or time.time()
-        took = {} if took is None else took
         at = [time.perf_counter()]
 
         def lap(name: str) -> None:
@@ -1814,6 +1838,12 @@ class WorldWatch:
             now_ = time.perf_counter()
             took[name] = took.get(name, 0.0) + now_ - at[0]
             at[0] = now_
+            # #1553: a part is done and no lock is held: the turn goes to whoever waits for it
+            waited = heavy.pause()
+            if waited >= heavy.COUNTED_S:
+                took[HEAVY_PART] = took.get(HEAVY_PART, 0.0) + waited
+            if waited:
+                at[0] = time.perf_counter()
 
         try:
             from . import save_worker

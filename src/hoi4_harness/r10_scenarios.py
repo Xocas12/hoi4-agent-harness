@@ -32,6 +32,7 @@ from pathlib import Path
 
 from . import save_prep
 from .rehearsal_grade import save_date, state_owners
+from .shared_read import text_shared
 
 DLL_DEFAULT = "C:/dev/hoi4-rehearse/dll/llmb_cmd.dll"
 
@@ -295,7 +296,7 @@ def scenario_check(state: dict, saves: list[Path]) -> list[str]:
     out = []
     tag = state["llm"]
     for save in saves:
-        text = Path(save).read_text(encoding="utf-8", errors="replace")
+        text = text_shared(Path(save))           # a save: never in the game's way (#1554)
         owner = state_owners(text).get(str(leave))
         aim = saved_aims(text, tag)["states"].get(str(leave))
         where = f"{Path(save).name} ({save_date(save)})"

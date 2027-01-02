@@ -156,10 +156,11 @@ def _newest_not_after(save_dir: Path, game_date: str, tag: str | None) -> Path |
 
     from ..adapters import savegame as sg
     from ..adapters.savegame import save_files
+    from ..shared_read import read_shared
 
     for path, _ in save_files(save_dir):
         try:
-            head = path.open("rb").read(4096).decode("utf-8", errors="replace")
+            head = read_shared(path, 4096).decode("utf-8", errors="replace")      # #1467
         except OSError:
             continue
         if not head.startswith("HOI4txt"):

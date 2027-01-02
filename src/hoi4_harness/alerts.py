@@ -69,9 +69,10 @@ def detectors() -> list[str]:
         return [n for n, _ in _detectors]
 
 
-def run(prev_ctx, ctx) -> list[Alert]:
+def run(prev_ctx, ctx, between: Callable[[], object] | None = None) -> list[Alert]:
     """Every detector over (prev, now), most severe first. A detector that raises costs only
-    itself: it becomes a severity-1 alert naming it."""
+    itself: it becomes a severity-1 alert naming it. ``between`` is called after each detector
+    (the tree's build hands its heavy turn on there, #1553)."""
     with _lock:
         found = list(_detectors)
     out: list[Alert] = []
@@ -82,6 +83,8 @@ def run(prev_ctx, ctx) -> list[Alert]:
             got = [Alert("detector_failed", NOTE, "", f"alert detector {name} failed: "
                          f"{type(exc).__name__}: {exc}", getattr(ctx, "date", "") or "", f"fail|{name}")]
         out += [a for a in got if isinstance(a, Alert)]
+        if between is not None:
+            between()
     return sorted(out, key=lambda a: (-a.severity, a.kind, a.tag))
 
 

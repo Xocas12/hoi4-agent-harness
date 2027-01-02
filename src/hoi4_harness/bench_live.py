@@ -39,6 +39,7 @@ from pathlib import Path
 from typing import Protocol
 
 from . import save_prep
+from .shared_read import copy_shared, text_shared
 
 ARMS = ("llm", "plain", "reflex")
 #: The front micro arms (#734): the model plays the country with only the fronts in its hands
@@ -459,7 +460,7 @@ def _run_one(scn: Scenario, arm: str, seed: int, *, rig: RigPaths, runs_root: Pa
         # a new file, never a write into an old one: run folders' start saves may be hard links
         # to one copy per seed (disk guard, #734)
         (run_dir / "start.hoi4").unlink(missing_ok=True)
-        shutil.copyfile(start_save, run_dir / "start.hoi4")
+        copy_shared(start_save, run_dir / "start.hoi4")
         wars_base = run_dir / "start.hoi4"
     except (OSError, save_prep.SaveRefused) as exc:
         return _finish(row, run_dir, f"start save: {exc}", log)
@@ -582,9 +583,9 @@ def _run_one(scn: Scenario, arm: str, seed: int, *, rig: RigPaths, runs_root: Pa
         driver.clock(**clock, args=["pause"])
         end = run_dir / "end.hoi4"
         if fresh_save(driver, clock, autosave, timing.save_wait_s):
-            shutil.copyfile(autosave, end)
+            copy_shared(autosave, end)
         else:
-            shutil.copyfile(autosave, end)     # the last poll's save, already past the end date
+            copy_shared(autosave, end)         # the last poll's save, already past the end date
             row["end_save_note"] = "no fresh save after the pause: the last poll's"
         row["end_save_date"] = _date_of(end)
         row["overshoot_days"] = _days_between(scn.end_date, row["end_save_date"]) \
@@ -741,7 +742,7 @@ class WarTracker:
         from .front_eval import war_casualties
 
         try:
-            text = Path(save).read_text(encoding="utf-8", errors="replace")
+            text = text_shared(Path(save))       # a save: never in the game's way (#1554)
         except OSError:
             return
         self.base = {k: (float(a), float(b)) for k, (a, b) in war_casualties(text, self.tag).items()}
@@ -758,7 +759,7 @@ class WarTracker:
         from .front_eval import war_casualties
 
         try:
-            text = Path(save).read_text(encoding="utf-8", errors="replace")
+            text = text_shared(Path(save))
         except OSError:
             return
         now = war_casualties(text, self.tag)

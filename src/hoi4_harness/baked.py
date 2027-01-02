@@ -2227,10 +2227,10 @@ def _start_day(start: str | None) -> str:
 def _save_day(path: Path) -> str | None:
     """The day a text save is dated (``1936-01-01``), or None (binary, unreadable, no date)."""
     from .adapters.savegame import save_date
+    from .shared_read import read_shared
 
     try:
-        with Path(path).open("rb") as handle:
-            head = handle.read(4096).decode("utf-8", errors="replace")
+        head = read_shared(Path(path), 4096).decode("utf-8", errors="replace")    # #1467
     except OSError:
         return None
     if not head.startswith("HOI4txt"):
@@ -2241,11 +2241,11 @@ def _save_day(path: Path) -> str | None:
 
 def _copy_atomic(src: Path, dst: Path) -> None:
     """``src`` to ``dst`` through a ``.part`` file: a copy cut short never stands as ``dst``."""
-    import shutil
+    from .shared_read import copy_shared
 
     dst.parent.mkdir(parents=True, exist_ok=True)
     part = dst.with_name(dst.name + ".part")
-    shutil.copyfile(src, part)
+    copy_shared(src, part)                       # a save: never in the game's way (#1554)
     os.replace(part, dst)
 
 
@@ -2895,10 +2895,10 @@ _HEAD_DATE = re.compile(rb'\bdate="?(\d+\.\d+\.\d+)')
 def _save_head_date(path: Path) -> str | None:
     """The in-game date at the head of a plain-text save, without reading the rest."""
     from .adapters import savegame as sg
+    from .shared_read import read_shared
 
     try:
-        with Path(path).open("rb") as handle:
-            m = _HEAD_DATE.search(handle.read(4096))
+        m = _HEAD_DATE.search(read_shared(Path(path), 4096))        # #1467
     except OSError:
         return None
     return sg.save_date(m.group(1).decode()) if m else None
@@ -3231,8 +3231,19 @@ class GameSight:
     def _after_save(self, path: Path) -> None:
         """WorldWatch read a new save (its thread): the tree from that read, the factions file,
         the views as files, the maps; then the responder's listeners."""
+        from . import heavy
+
         took: dict[str, float] = {}
         at = time.perf_counter()
+
+        def pause() -> float:
+            # #1553: inside the watch's pass and its heavy turn, between two parts of this
+            # share: the turn goes to whoever waits for it. What that took is a part of its own.
+            waited = heavy.pause()
+            if waited >= heavy.COUNTED_S:
+                took["heavy turn"] = took.get("heavy turn", 0.0) + waited
+            return time.perf_counter()
+
         tree = self._make_tree()
         if tree is not None:
             try:
@@ -3241,7 +3252,7 @@ class GameSight:
                 self._maps_at = time.time()
             except Exception as exc:  # noqa: BLE001 - the chat stands without the tree
                 self.tree_error = f"{_where(exc)}"
-            took["tree"], at = time.perf_counter() - at, time.perf_counter()
+            took["tree"], at = time.perf_counter() - at, pause()
             try:
                 from . import tools
 
@@ -3250,10 +3261,10 @@ class GameSight:
                                   asof=str(getattr(last, "date", "") or ""))
             except Exception as exc:  # noqa: BLE001
                 self.tree_error = f"views: {_where(exc)}"
-            took["views"], at = time.perf_counter() - at, time.perf_counter()
+            took["views"], at = time.perf_counter() - at, pause()
         self._write_factions()
         self._write_names()
-        took["names"], at = time.perf_counter() - at, time.perf_counter()
+        took["names"], at = time.perf_counter() - at, pause()
         for listener in list(self.save_listeners):
             try:
                 listener(path)
@@ -3332,13 +3343,18 @@ class GameSight:
         if tree is None or not lines:
             return list(self.tree_alerts)
         self._catch_up()
+        from . import heavy
+
         try:
-            if tree.on_log_lines(lines) is not None:
-                self.tree_alerts = list(tree.alerts)
-            moved = any("|ctl|" in line for line in lines)
-            if moved and tree.maps and time.time() - self._maps_at >= MAP_REDRAW_SECONDS:
-                self._maps_at = time.time()
-                tree._draw_maps()
+            # #1553: one heavy job of the process at a time. The pass waits here for its turn
+            # (the responder's tick does not wait for the pass, #1526).
+            with heavy.turn(f"{getattr(tree, 'me', '') or 'the tree'}'s tree log pass"):
+                if tree.on_log_lines(lines) is not None:
+                    self.tree_alerts = list(tree.alerts)
+                moved = any("|ctl|" in line for line in lines)
+                if moved and tree.maps and time.time() - self._maps_at >= MAP_REDRAW_SECONDS:
+                    self._maps_at = time.time()
+                    tree._draw_maps()
         except Exception as exc:  # noqa: BLE001 - a failed pass leaves the last tree
             self.tree_error = f"{_where(exc)}"
         return list(self.tree_alerts)
@@ -3385,8 +3401,11 @@ class GameSight:
             # Not the save the watch is parsing now, nor one still being written.
             if not stale and (mark == reading[:2] or time.time() - mark[1] < CATCH_UP_SETTLE_S):
                 return
+            from . import heavy
+
             beside, began = self._turn_holder(), time.monotonic()
-            observer.refresh(state)
+            with heavy.turn(f"{getattr(observer, 'me', '') or 'the tree'}'s catch-up read"):
+                observer.refresh(state)         # #1553: a heavy job like the others
             self._caught(path, observer, time.monotonic() - began,
                          f"the own picture was {age} game days behind" if stale
                          else "the watch was inside a pass", beside)

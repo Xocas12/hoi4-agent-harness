@@ -83,6 +83,7 @@ from pathlib import Path
 from . import bench_live as BL
 from . import effects, llm_status, soak_saves, speed5
 from .play_session import matchup_name
+from .shared_read import copy_shared
 from .soak_channel import FIRST_S, LIMIT_S, ChannelHealth, describe, stretch_lines
 
 STATE_FILE, REPORT_FILE, RATE_FILE, WATCH_FILE = "soak.json", "report.md", "rate.jsonl", "watch.jsonl"
@@ -283,9 +284,10 @@ def defines_end_date(game_dir: Path | None, mod_dirs=()) -> tuple[str, Path] | N
 def save_seat(save: Path) -> str | None:
     """The country a text save's player holds (its header's ``player="TAG"``). Nothing else of
     the header is read."""
+    from .shared_read import read_shared
+
     try:
-        with open(save, "rb") as fh:
-            head = fh.read(4096)
+        head = read_shared(Path(save), 4096)     # a save: never in the game's way (#1554)
     except OSError:
         return None
     found = re.search(rb'^player="([A-Z0-9]{3})"', head, re.M)
@@ -702,7 +704,7 @@ class Soak:
         if not autosave.is_file():
             return None
         name = f"SOAK_{self.plan.name}_leg{n}.hoi4"
-        shutil.copyfile(autosave, self.rig.save_dir / name)
+        copy_shared(autosave, self.rig.save_dir / name)
         return name
 
     def run(self, resume: bool = False) -> dict:
@@ -897,7 +899,7 @@ class Soak:
             d.clock(**clock, args=["pause"])
             autosave = self.rig.save_dir / BL.AUTOSAVE
             if BL.fresh_save(d, clock, autosave, t.save_wait_s):
-                shutil.copyfile(autosave, self.run_dir / "end.hoi4")
+                copy_shared(autosave, self.run_dir / "end.hoi4")
             return done("end date", kill=True)
         finally:
             deadline = d.now() + t.exit_wait_s
@@ -920,7 +922,7 @@ class Soak:
         name = None
         if BL.fresh_save(d, clock, autosave, t.save_wait_s):
             name = f"SOAK_{self.plan.name}_leg{n + 1}.hoi4"
-            shutil.copyfile(autosave, self.rig.save_dir / name)
+            copy_shared(autosave, self.rig.save_dir / name)
         kinds = sorted({str(c.get("kind") or "") for c in down.values()} - {""})
         resets = [c["reset"] for c in down.values() if isinstance(c.get("reset"), (int, float))]
         leg["offline"] = {"countries": sorted(down), "kind": ", ".join(kinds), "date": date,

@@ -77,6 +77,12 @@ def _unquote(token: str) -> str:
 _SAVE_BYTES: tuple | None = None
 _SAVE_TEXT: tuple | None = None
 _SAVE_LOCK = threading.Lock()
+#: ``(text, whether it is UTF-8 throughout)`` of the text _SAVE_TEXT holds (loose_text).
+_SAVE_UTF8: tuple | None = None
+#: One decode of a file version in a process: who asks while it is made waits for it (#1553).
+_DECODE_LOCK = threading.Lock()
+#: Decodes made (the test counts them).
+DECODES = 0
 #: Disk reads made through save_bytes (the test counts them).
 DISK_READS = 0
 
@@ -151,10 +157,10 @@ def _cut_short(data: bytes) -> str | None:
             f"{len(data) / 1e6:.1f} MB on disk")
 
 
-def save_bytes(path: Path) -> bytes:
-    """A save file's bytes, read from disk once per version of the file (name, mtime, size).
-    SaveCutShort for a text save that stops before its end (cut_short, #891): no reader takes
-    the first part of a save for the whole of it."""
+def _file_bytes(path: Path) -> tuple[tuple, bytes]:
+    """``(key, bytes)`` of a save file, read from disk once per version of the file (name,
+    mtime, size), whatever the bytes are: save_bytes refuses a save cut short, loose_text's
+    readers judge that themselves."""
     global _SAVE_BYTES, DISK_READS
     key = _save_key(path)
     with _SAVE_LOCK:
@@ -166,6 +172,14 @@ def save_bytes(path: Path) -> bytes:
             DISK_READS += 1
             if len(data) == key[2]:          # a file still being written is not kept
                 _SAVE_BYTES = (key, data)
+    return key, data
+
+
+def save_bytes(path: Path) -> bytes:
+    """A save file's bytes, read from disk once per version of the file (name, mtime, size).
+    SaveCutShort for a text save that stops before its end (cut_short, #891): no reader takes
+    the first part of a save for the whole of it."""
+    _key, data = _file_bytes(path)
     why = cut_short(data)
     if why:
         raise SaveCutShort(Path(path).name, why)
@@ -190,20 +204,65 @@ def _joined(data: bytes, encoding: str, errors: str) -> str:
 
 
 def _decoded(key: tuple, data: bytes) -> str:
-    """read_text's text of ``data``, the bytes of the file version ``key`` names."""
-    global _SAVE_TEXT
-    # CRLF becomes LF, as read_text's newline translation did. On the bytes, before decoding:
-    # the same text (neither byte is part of a longer sequence in either encoding) in a third
-    # of the time. A few megabytes at a time (saveindex.pieces, #957): the same text again, and
-    # the interpreter lock is let go between the pieces instead of being held for the whole save.
-    try:
-        text, multibyte = _joined(data, "utf-8", "strict"), True
-    except UnicodeDecodeError:
-        text, multibyte = _joined(data, "cp1252", "replace"), False
-    saveindex.adopt(text, data, crlf=True, multibyte=multibyte)
-    with _SAVE_LOCK:
-        _SAVE_TEXT = (key, text)
+    """read_text's text of ``data``, the bytes of the file version ``key`` names. One decode
+    per version in a process (#1553): a thread that asks while another decodes the same
+    version waits for that text. Two decodes side by side took twice as long each, and left
+    two texts of one save, each with an index and memos of its own."""
+    global _SAVE_TEXT, _SAVE_UTF8, DECODES
+    with _DECODE_LOCK:
+        held = _SAVE_TEXT
+        if held is not None and held[0] == key:
+            return held[1]
+        # CRLF becomes LF, as read_text's newline translation did. On the bytes, before
+        # decoding: the same text (neither byte is part of a longer sequence in either
+        # encoding) in a third of the time. A few megabytes at a time (saveindex.pieces,
+        # #957): the same text again, and the interpreter lock is let go between the pieces
+        # instead of being held for the whole save.
+        try:
+            text, multibyte = _joined(data, "utf-8", "strict"), True
+        except UnicodeDecodeError:
+            text, multibyte = _joined(data, "cp1252", "replace"), False
+        DECODES += 1
+        saveindex.adopt(text, data, crlf=True, multibyte=multibyte)
+        with _SAVE_LOCK:
+            _SAVE_TEXT, _SAVE_UTF8 = (key, text), (text, multibyte)
     return text
+
+
+def _loose(data: bytes) -> str:
+    return data.replace(b"\r\n", b"\n").decode("utf-8", errors="replace")
+
+
+def loose_text(path: Path) -> str:
+    """A save file's text as UTF-8, with what is not UTF-8 replaced (U+FFFD) and every CRLF
+    made LF: ``read_shared(path).replace(b"\\r\\n", b"\\n").decode("utf-8", errors="replace")``,
+    character for character, whatever the file holds. It is what the desk's readers of a save
+    take (the raid warning, the requests' outcome; opened_text for the ones that opened the
+    file as text), and they judge the file themselves: a save cut short is not refused here
+    (prodcmd.whole says so to them).
+
+    For a whole text save that is UTF-8 throughout, which the game's own are, this is
+    read_text's text itself (#1553): the file is read from disk once and decoded once per
+    version in a process, whoever asks first, and the readers share one text, its index and
+    the memos kept over it. Each of those readers read and decoded the 75 MB file again for
+    itself, 0.2 to 0.3 s a time. Any other file is decoded here, for this caller alone."""
+    key, data = _file_bytes(path)
+    if len(data) == key[2] and data.startswith(b"HOI4txt") and cut_short(data) is None:
+        text = text_of(key, data)
+        flag = _SAVE_UTF8
+        if flag is not None and flag[0] is text and flag[1]:
+            return text
+    return _loose(data)
+
+
+def opened_text(path: Path) -> str:
+    """A save file's text as ``Path(path).read_text(encoding="utf-8", errors="replace")`` gives
+    it, character for character: loose_text with a CR that stands alone made LF as well, which
+    is what opening a file as text does. Read through a shared handle (#1554): that call
+    opened the file without delete sharing, and the game could neither remove nor rename a
+    save while one of our readers had it open."""
+    text = loose_text(path)
+    return text.replace("\r", "\n") if "\r" in text else text
 
 
 def held_bytes() -> tuple | None:
@@ -220,9 +279,9 @@ def held_text() -> tuple | None:
 def forget() -> None:
     """Let go of the save held: its bytes, its text and the memos made over the text (the
     save_worker's child, once it has answered and nobody asks again)."""
-    global _SAVE_BYTES, _SAVE_TEXT, _TEXT_MEMO, _CUT
+    global _SAVE_BYTES, _SAVE_TEXT, _SAVE_UTF8, _TEXT_MEMO, _CUT
     with _SAVE_LOCK:
-        _SAVE_BYTES = _SAVE_TEXT = _CUT = None
+        _SAVE_BYTES = _SAVE_TEXT = _SAVE_UTF8 = _CUT = None
     with _MEMO_LOCK:
         _TEXT_MEMO = None
 
@@ -1030,8 +1089,7 @@ def read_historical_ai(path: Path, head_bytes: int = 262144) -> bool | None:
     setting sits in the header (line ~95 of 157k), so a 66 MB save is not read whole.
     A binary save, or one that cannot be opened, reads as None."""
     try:
-        with Path(path).open("rb") as handle:
-            data = handle.read(head_bytes)
+        data = read_shared(Path(path), head_bytes)       # never in the game's way (#1467)
     except OSError:
         return None
     if data.startswith(b"HOI4bin") or bytes(1) in data[:8]:
@@ -1058,8 +1116,7 @@ def game_rule(text: str, token: str) -> str | None:
 def read_game_rule(path: Path, token: str, head_bytes: int = 262144) -> str | None:
     """:func:`game_rule` for a save file's header (see :func:`read_historical_ai`)."""
     try:
-        with Path(path).open("rb") as handle:
-            data = handle.read(head_bytes)
+        data = read_shared(Path(path), head_bytes)       # never in the game's way (#1467)
     except OSError:
         return None
     if data.startswith(b"HOI4bin") or bytes(1) in data[:8]:

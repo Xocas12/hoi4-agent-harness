@@ -26,7 +26,7 @@ from pathlib import Path
 
 from . import hooks
 from . import industry_save as save
-from .deskcmd import SAVE, SAVE_WAIT_S, EventRoute, Refused, _Route
+from .deskcmd import SAVE, SAVE_WAIT_S, EventRoute, Refused, _Route, parsing
 from .prodcmd import NotNow, _day
 
 FACTORIES = "CAddProductionLineFactoriesCommand"
@@ -197,7 +197,9 @@ class LineRoute(_Route):
         args = dict((order or {}).get("arguments") or {})
         try:
             channel = self._ready()
-            industry = save.read(self._save(channel), self.tag)
+            text = self._save(channel)
+            with parsing(self.tag):
+                industry = save.read(text, self.tag)
             if industry.production is None:
                 raise NotNow(f"the save has no production for {self.tag}")
             values, words, keep = plan(name, args, industry, self.tag, self.index)

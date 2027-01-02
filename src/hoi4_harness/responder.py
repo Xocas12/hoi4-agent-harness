@@ -239,6 +239,8 @@ TREE_TICK_S = 1.0
 #: long has passed (#1526): the tick goes on without it, so nothing else would show that the
 #: tree's pages are that old until the pass ends, or that it never does.
 TREE_LONG_S = 60.0
+#: Seconds between two lines of what the heavy turns did (#1553), while any was taken.
+TURNS_SAID_S = 60.0
 #: Seconds between two ticks of ``baked --chat`` (it was a fixed 2 s sleep; an urgent wake runs
 #: the next one at once). The chat lines and the tree's pages are this fresh.
 TICK_S = 1.0
@@ -5270,7 +5272,9 @@ class Responder:
         """Tell the tree the game's date (its pages are judged stale against it, #423), and log
         a build error once when it changes: GameSight kept them in ``tree_error``, read by
         nothing, so a tree that stopped building said nothing."""
-        self._tree_long()
+        # (through the class: the lines are said for whatever stands in for a responder)
+        Responder._tree_long(self)
+        Responder._turns_said(self)
         tree = getattr(self.sight, "tree", None) if self.sight is not None else None
         if tree is not None:
             try:
@@ -5479,6 +5483,29 @@ class Responder:
         self._log(f"responder {self.tag}: world tree: a log pass has been on its way for {on:.0f} s "
                   f"({passed} lines in it, {waiting} more waiting for the next): the tree's pages "
                   "are as old as that")
+
+    def _turns_said(self) -> None:
+        """#1553: what this process's heavy turns did, in the log. A wait that ended without
+        the turn is said when it happens (a read for an order that went ahead after its two
+        seconds, a job that kept the turn so long it is not waited for, a thread that ended
+        with it); the counts once each TURNS_SAID_S in which a job waited for another or
+        handed its turn on, so the next run shows how long the jobs waited for one another."""
+        from . import heavy
+
+        try:
+            for note in heavy.TURNS.notes():
+                self._log(f"responder {self.tag}: heavy turns: {note}")
+            now = time.monotonic()
+            if now - getattr(self, "_turns_at", 0.0) < TURNS_SAID_S:
+                return
+            self._turns_at = now
+            counts = heavy.TURNS.stats()
+            if any(counts.get(key) for key in ("waited", "handed", "ahead", "stuck", "dead")):
+                self._log(f"responder {self.tag}: {heavy.stats_line(counts)}")
+        except Exception as exc:  # noqa: BLE001 - lines for the log; the tick goes on
+            if not getattr(self, "_turns_failed", False):
+                self._turns_failed = True
+                self._log(f"responder {self.tag}: heavy turns: the log lines failed: {exc!r}")
 
     def _tree_standing(self) -> list:
         """The tree's alerts as they stand, for a tick whose pass is held back: the sight's own
