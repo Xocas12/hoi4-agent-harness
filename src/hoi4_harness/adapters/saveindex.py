@@ -432,6 +432,15 @@ def sibling(text: str, *, crlf: bool) -> str | None:
     return None
 
 
+def written_from(data: bytes) -> str | None:
+    """The adopted text that is ``data`` itself decoded as UTF-8, its CRLFs kept
+    (savegame.as_written), or None when this process holds none."""
+    for held in list(_HELD):
+        if held.data is data and not held.crlf and held.multibyte:
+            return held.text
+    return None
+
+
 def of_bytes(data: bytes) -> Index | None:
     """The index of a save's raw bytes (``raw`` offsets only are meaningful to the caller): the
     one a text decoded from them has when there is one, else built here."""
