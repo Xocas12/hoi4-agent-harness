@@ -566,6 +566,7 @@ def test_1557_a_review_does_not_judge_a_claim_its_save_cannot_show_yet():
     assert claim.after == "after the post" and book.posted_after(plan) == ["after the post"]
     assert book.review(w, served=lambda c: False) == []
     assert claim.undone == 0 and claim.held is None
+    claim.held = True                   # #1568: an undo is of an order once seen in force
     assert book.review(w, served=lambda c: True) == [claim] and claim.undone == 1
     book.posted("wing", [28], "mission", "posted again")
     assert claim.after == "posted again"

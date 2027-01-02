@@ -115,7 +115,12 @@ def test_1502_w1b_every_day_is_read_and_woken_while_a_plan_job_runs(spr):
     assert _until(lambda: len(spr.woke) >= 3)   # the wake follows the read's log line
     assert job.is_alive(), "the plan job ended early: the test did not hold the tick"
     assert sorted(set(spr.chan.asked)) == [d for d, _ in DAYS]          # every day, once
-    assert len(spr.chan.asked) == len(DAYS)
+    # #1569: a day with a raid on us in progress (557 on 7.12 and 7.13) may be read again within
+    # the day, so its end is told the day it ends; every other day is read once. The fake DLL
+    # records the day when the answer is made, so a reread of 7.13 the test's day change
+    # overtakes is recorded as 7.14 (macOS CI)
+    launched = {"1945-07-12", "1945-07-13", "1945-07-14"}
+    assert [d for d in spr.chan.asked if d not in launched] == [d for d, _ in DAYS if d not in launched]
     idents = [a.ident for a in spr.woke]
     assert idents.count("SPR:raid_detected:558") == 1
     assert [x for x in spr.logged if "read for 1945-07-11" in x][0].count("1 new") == 1

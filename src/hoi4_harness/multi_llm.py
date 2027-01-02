@@ -416,9 +416,13 @@ class CommandGate:
             with self._turn:
                 self._lanes[lane].remove(ticket)
 
-    def record(self, seq: int, name: str = "") -> None:
-        """The post's journal line: which country sent which command with which sequence."""
-        line = json.dumps({"ts": round(self._clock(), 3), "tag": self.tag, "seq": seq, "cmd": name})
+    def record(self, seq: int, name: str = "", detail: dict | None = None) -> None:
+        """The post's journal line: which country sent which command with which sequence, and
+        (#1568) what it carried (cmdchannel.journal_detail)."""
+        row = {"ts": round(self._clock(), 3), "tag": self.tag, "seq": seq, "cmd": name}
+        if detail:
+            row["detail"] = detail
+        line = json.dumps(row)
         self.folder.mkdir(parents=True, exist_ok=True)
         with (self.folder / POSTS_FILE).open("a", encoding="utf-8") as handle:
             handle.write(line + "\n")
