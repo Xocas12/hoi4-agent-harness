@@ -2765,6 +2765,10 @@ class WorldFile:
                 self._page_of.clear()
                 self._page_save.clear()
                 built = [sec for sec in built if sec.source != "page" or sec.path in base]
+                self.alerts = []
+            # #1632: until this build's detectors have run, its INDEX keeps the alerts of the
+            # last run, each with its own date: no alert is out of a reader's sight meanwhile
+            src.alerts = list(self.alerts)
             state = self._state
             first = state["generation"] == 0
             texts = {sec.path: sec.text() for sec in built}
@@ -2815,8 +2819,13 @@ class WorldFile:
         self.error = "; ".join(src.notes) or None
         # #1632: the files are written before the detectors run. No section holds an alert, and
         # in a war the detectors, with the turns handed on between them, kept finished sections
-        # from their reader for up to two minutes.
+        # from their reader for up to two minutes. The INDEX does list the alerts: it is written
+        # again with them, unless a newer build has written its own meanwhile.
+        kept = src.alerts
         self._detect(ctx, src, report)
+        with self._lock:
+            if self._last[0] is src and src.alerts != kept:
+                self._write_index()
         # (where a detector handed the turn on, another thread's build may have been written
         # meanwhile: its pages are the newer ones, and are not put back to this build's)
         if self.pages == "after" and self._last[0] is src:

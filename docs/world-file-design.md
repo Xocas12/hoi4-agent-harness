@@ -668,7 +668,9 @@ measure; nothing here was timed beside a game.
 * The sections are written before the detectors run (#1632). No section holds an alert, but the
   files used to wait for every detector and for every turn handed on between two of them: up
   to two minutes in a bench of four countries at war. Every build still has its own run of the
-  detectors, over the build before it and itself, in the same call. The build line's seconds
+  detectors, over the build before it and itself, in the same call. INDEX.md does list the
+  alerts: it is written again once they are out, and until then it keeps those of the last
+  run, each with its date. The build line's seconds
   end with the files; a line of its own, `alerts of build N ... out in T s`, gives the build's
   and the detectors' seconds and their sum.
 * One save for every country, and looks first (#1572, `save_guard.py`, `heavy.py`,

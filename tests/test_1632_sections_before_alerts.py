@@ -86,3 +86,44 @@ def test_1632_the_log_says_when_each_builds_alerts_were_out(tmp_path, pages, tre
         "detectors 0.1 s (heavy turn 0.0 s)"]
     Responder._tree_health(me)
     assert [x for x in said if "alerts of build" in x] == got       # each one once
+
+
+def _shown(tmp_path):
+    """The detectors' alerts under INDEX.md's "## Alerts"."""
+    text = (tmp_path / "tree" / WF.INDEX).read_text(encoding="utf-8")
+    block = text.partition("\n## Alerts\n")[2].partition("\n## ")[0]
+    return [line for line in block.splitlines() if "detector says" in line]
+
+
+@pytest.mark.parametrize("mode", ["after", "now"])
+def test_1632_the_index_has_the_builds_alerts_when_the_build_returns(tmp_path, pages, trees,  # noqa: F811
+                                                                     detectors, monkeypatch, mode):
+    tree, during = _tree(tmp_path, trees, mode), []
+    monkeypatch.setattr(tree, "_queue_pages", lambda ctx, base: None)   # (the page worker writes it too)
+
+    def say(prev, ctx):
+        during.append(_shown(tmp_path))
+        return [A.Alert("t", A.WAKE, "GER", f"detector says {len(during)}", "", f"k{len(during)}")]
+
+    detectors.append(("say", say))
+    tree.refresh()
+    assert _shown(tmp_path) == ["- ! detector says 1"]
+    tree.refresh()
+    assert _shown(tmp_path) == ["- ! detector says 2"]
+    assert during == [[], ["- ! detector says 1"]]           # the last run's stand until the next
+
+
+def test_1632_an_overtaken_build_leaves_the_newer_index(tmp_path, pages, trees, detectors, monkeypatch):  # noqa: F811
+    tree, runs = _tree(tmp_path, trees, "after"), []
+    monkeypatch.setattr(tree, "_queue_pages", lambda ctx, base: None)
+
+    def slow(prev, ctx):
+        runs.append(ctx)
+        mine = len(runs)
+        if mine == 1:
+            tree.refresh()                      # the turn handed on: another thread's whole build
+        return [A.Alert("t", A.WAKE, "GER", f"detector says {mine}", "", f"k{mine}")]
+
+    detectors.append(("slow", slow))
+    tree.refresh()
+    assert _shown(tmp_path) == ["- ! detector says 2"]
