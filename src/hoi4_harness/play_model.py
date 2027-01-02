@@ -34,8 +34,10 @@ LEVELS = {"ai": "Left to the game", "steer": "The AI player guides it",
 #: the jobs a model can be chosen for besides planning (--model) and chat (--chat-model)
 ROLE_JOBS = (("decide", "Answering events and requests"), ("urgent", "Emergencies"),
              ("debrief", "The after-game summary"))
-#: --team: one model for a country, or a head with six specialists (docs/team-play.md)
-TEAM = ((False, "One model"), (True, "A team of models with one head"))
+#: --team: one model for a country, or the standard setup (docs/team-play.md)
+TEAM = ((False, "One model"), (True, "Standard team"))
+#: who runs the person's own country; the last is what the ticks say when they are neither
+OWN_ALONE, OWN_HELPERS, OWN_CHOICE = OWN = ("I do everything", "Standard helpers", "The parts ticked below")
 _TAG = re.compile(r"^[A-Z0-9]{3}$")
 
 
@@ -75,6 +77,23 @@ def delegable(direct: bool = True) -> list:
     return seat.areas(seat.profile_for(control_profile.resolve(None, None, None, None)), direct)
 
 
+def standard_helpers(rows) -> list[str]:
+    """Of ``rows`` (:func:`delegable`), the areas of the standard helpers that can be handed over
+    now (``--delegate standard`` starts with exactly these)."""
+    from .team.roster import PERSON, standard
+
+    own = standard(PERSON).owners()
+    return [a.name for a in rows if a.ok and own[a.name] != PERSON]
+
+
+def own_words(ticked, rows) -> str:
+    """Which of :data:`OWN` the ticked areas are."""
+    ticked = set(ticked)
+    if not ticked:
+        return OWN_ALONE
+    return OWN_HELPERS if ticked == set(standard_helpers(rows)) else OWN_CHOICE
+
+
 @dataclass
 class Choices:
     me: str = ""
@@ -94,7 +113,7 @@ class Choices:
     spectate: bool = False
     uncertain_ticks: bool = True    # the diplomacy window's yes and no marks (answer_ticks.py)
     load_last_save: bool = False
-    team: bool = False              # each AI country is run by a team (--team full)
+    team: bool = False              # each AI country is run by a team (--team standard)
     delegate: list[str] = field(default_factory=list)   # areas of the person's country a model runs
     team_turns: int = 0             # the specialists' ordinary turns a game month; 0: play-ai's own
     game_dir: str = ""
@@ -171,12 +190,16 @@ def argv(choices: Choices, base: dict | None = None) -> list[str]:
         out += ["--answer-ticks", "game"]
     if choices.load_last_save and not choices.new:
         out.append("--continue-save")
-    from .team.seat import spec_for
+    handed = ""
+    if choices.delegate:
+        from .team.roster import PRESET
+        from .team.seat import spec_for
 
-    handed = spec_for(a.name for a in delegable(choices.direct) if a.ok and a.name in choices.delegate) \
-        if choices.delegate else ""
+        rows = delegable(choices.direct)
+        ticked = [a.name for a in rows if a.ok and a.name in choices.delegate]
+        handed = PRESET if own_words(ticked, rows) == OWN_HELPERS else spec_for(ticked)
     if choices.team:
-        out += ["--team", "full"]
+        out += ["--team", "standard"]
     if handed:
         out += ["--delegate", handed]
     if (choices.team or handed) and choices.team_turns:

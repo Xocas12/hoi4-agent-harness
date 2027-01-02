@@ -198,5 +198,5 @@ def test_1381_the_play_window_offers_the_team_and_one_model_stays_the_default():
     assert play_model.argv(off) == ["play-ai", "--me", "POL", "--ai", "GER"]
     on = play_model.argv(play_model.Choices(me="POL", ais=["GER"], team=True, team_turns=12))
     args = cli.build_parser().parse_args(on)
-    assert wire.teams(args.team, ["GER"])["GER"] == "army,air,navy,intelligence,politics,economy"
+    assert wire.teams(args.team, ["GER"])["GER"] == "standard"      # #1596
     assert args.team_turns == 12

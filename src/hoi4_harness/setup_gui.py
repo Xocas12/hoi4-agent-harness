@@ -804,10 +804,16 @@ class PlayPane:                                                 # pragma: no cov
         box.columnconfigure(1, weight=1)
         self._wrap(box, text="You keep the rest and can take any part back while you play: write "
                              "\"take back air\" in the chat.").grid(columnspan=2, sticky="w")
+        self.v_own = tk.StringVar()
+        ttk.Label(box, text="Your country").grid(row=1, column=0, sticky="w", padx=(0, 10), pady=(4, 4))
+        own = ttk.Combobox(box, textvariable=self.v_own, values=play_model.OWN[:2], state="readonly",
+                           width=30)
+        own.grid(row=1, column=1, sticky="w", pady=(4, 4))
+        own.bind("<<ComboboxSelected>>", lambda _e: self.pick_own())
         self.v_delegate, self.delegate_rows = {}, {}
-        for row, area in enumerate(self.backend.delegable(bool(self.v_direct.get())), 1):
+        for row, area in enumerate(self.backend.delegable(bool(self.v_direct.get())), 2):
             var = tk.BooleanVar(value=area.ok and area.name in self.choices.delegate)
-            tick = ttk.Checkbutton(box, text=area.title, variable=var)
+            tick = ttk.Checkbutton(box, text=area.title, variable=var, command=self.show_own)
             tick.grid(row=row, column=0, sticky="nw", padx=(0, 10))
             why = ttk.Label(box, foreground="#555555", justify="left", wraplength=360)
             why.grid(row=row, column=1, sticky="w")
@@ -818,6 +824,18 @@ class PlayPane:                                                 # pragma: no cov
         self.v_direct.trace_add("write", lambda *_: self.show_delegable())
         self.show_delegable()
 
+    def pick_own(self) -> None:
+        """"I do everything" or "Standard helpers": the ticks follow, and can still be changed."""
+        rows = self.backend.delegable(bool(self.v_direct.get()))
+        on = play_model.standard_helpers(rows) if self.v_own.get() == play_model.OWN_HELPERS else []
+        for name, var in self.v_delegate.items():
+            var.set(name in on)
+        self.show_own()
+
+    def show_own(self) -> None:
+        rows = self.backend.delegable(bool(self.v_direct.get()))
+        self.v_own.set(play_model.own_words([a for a, v in self.v_delegate.items() if v.get()], rows))
+
     def show_delegable(self) -> None:
         for area in self.backend.delegable(bool(self.v_direct.get())):
             tick, why = self.delegate_rows[area.name]
@@ -826,6 +844,7 @@ class PlayPane:                                                 # pragma: no cov
                 self.v_delegate[area.name].set(False)
             words = area.words().split(": ", 1)
             why.configure(text=words[1][:1].upper() + words[1][1:] if len(words) > 1 else "")
+        self.show_own()
 
     def fit(self) -> None:
         """A first size that holds the page without scrolling where the screen allows."""

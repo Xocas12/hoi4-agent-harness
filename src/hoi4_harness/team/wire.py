@@ -25,17 +25,19 @@ def add_args(parser, *, session: bool) -> None:
     if session:
         parser.add_argument("--team", action="append", metavar="[TAG=]ROSTER",
                             help="an LLM country run by several models, each with its own areas, "
-                                 "under one head: full, or a list (army,air,navy or "
+                                 "under one head: standard (war, diplomat, economy), full (six "
+                                 "specialists), or a list (army,air,navy or "
                                  "war=fronts+micro+air,politics); TAG= for one country, else every "
                                  "LLM country (default: one model per country; docs/team-play.md)")
     else:
         parser.add_argument("--team", default=None, metavar="ROSTER",
                             help="this country is run by several models under one head (play-ai --team)")
     parser.add_argument("--delegate", default=None, metavar="ROSTER",
-                        help="parts of your own country a model runs for you: air, navy, intelligence, "
-                             "politics, economy, army, or name=area+area; you keep the rest and can "
-                             "take any of it back while you play (hoi4-harness team --areas lists "
-                             "what is available)" if session else
+                        help="parts of your own country a model runs for you: standard (air, navy, "
+                             "intelligence and economy, as far as they are available), or air, navy, "
+                             "intelligence, politics, economy, army, or name=area+area; you keep the "
+                             "rest and can take any of it back while you play (hoi4-harness "
+                             "team --areas lists what is available)" if session else
                              "TAG is played by a person, who handed these parts of it to models "
                              "(play-ai --delegate)")
     parser.add_argument("--team-turns", dest="team_turns", type=_count, default=None, metavar="N",
@@ -71,7 +73,7 @@ def teams(values: Iterable[str] | None, ais: Iterable[str]) -> dict[str, str]:
         spec = own.get(tag, every)
         roster = parse(spec) if spec is not None else None
         if roster is not None:
-            out[tag] = roster.text()
+            out[tag] = roster.spec()
     return out
 
 
@@ -117,7 +119,7 @@ def delegates(spec: str | None, profile, dll: bool, say=print) -> str:
         raise ValueError("\n".join(["these parts cannot be handed to a model:", *wrong]))
     for line in left:
         say(f"Yours to run: {line}")
-    return roster.text()
+    return roster.spec()
 
 
 def dll_countries(tags: Iterable[str]) -> set[str]:
@@ -262,6 +264,20 @@ def attach(responder, desk, index=None) -> None:
         crew.staff = Staff(crew, responder.chat.log, typing=getattr(responder, "typing", None))
     crew.save_listeners.append(Hands(crew, days=crew.gate.hand_days,
                                      laws=laws(index) if index is not None else None))
+
+
+def member_models(roster: Roster | None, plan_model: str, chat_model: str, overrides) -> dict:
+    """``overrides`` with the models the roster itself names (the standard setup's). What the
+    person chose with --role-model, for one member or for all of them, wins."""
+    from .. import role_models as RM
+
+    out = dict(overrides or {})
+    if RM.TEAM in out:
+        return out
+    for m in roster.members.values() if roster is not None else ():
+        if m.model:
+            out.setdefault(f"team_{m.name}", plan_model if m.model == "plan" else chat_model)
+    return out
 
 
 def roles_line(roster: Roster, plan_model: str, chat_model: str, overrides) -> str:

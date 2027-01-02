@@ -47,6 +47,8 @@ def member_text(crew, name: str) -> str:
                            if not x.startswith(f"- {name} "))
         if others or not person:
             who += f"With you:\n{others}\n- head ({crew.roster.member(HEAD).words()})"
+        if member.note:
+            who += f"\n{member.note}"
     return playset_text.fit(
         who + "\n\n" + LATITUDE + "\n\n"
         "The head may give you a goal; how you reach it is yours, and without one you run your area "

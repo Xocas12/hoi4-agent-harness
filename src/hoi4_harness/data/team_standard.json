@@ -1,0 +1,33 @@
+{
+  "v": 1,
+  "team": {
+    "head": ["strategy", "timing"],
+    "members": [
+      {"name": "war", "title": "chief of the armed forces",
+       "areas": ["fronts", "micro", "templates", "doctrines", "air", "raids", "navy", "intelligence"],
+       "model": "plan", "deadline_s": 240},
+      {"name": "diplomat", "title": "head of diplomacy and politics",
+       "areas": ["diplomacy", "politics", "events", "focus"],
+       "model": "plan", "deadline_s": 240,
+       "note": "You do not write the country's chat: its answers to people and to other countries come from the head's side. When something has to be said or agreed in words, ask the head (team do=ask to=head)."},
+      {"name": "economy", "title": "head of the economy",
+       "areas": ["production", "construction", "research", "trade", "projects"],
+       "model": "plan", "deadline_s": 240}
+    ]
+  },
+  "delegate": {
+    "person": ["strategy", "timing", "fronts", "micro", "templates", "doctrines", "raids", "diplomacy",
+               "politics", "events", "focus"],
+    "members": [
+      {"name": "air", "title": "chief of the air force", "areas": ["air"],
+       "model": "plan", "deadline_s": 240},
+      {"name": "navy", "title": "chief of the navy", "areas": ["navy"],
+       "model": "plan", "deadline_s": 240},
+      {"name": "intelligence", "title": "head of intelligence", "areas": ["intelligence"],
+       "model": "plan", "deadline_s": 240},
+      {"name": "economy", "title": "head of the economy",
+       "areas": ["production", "construction", "research", "trade", "projects"],
+       "model": "plan", "deadline_s": 240}
+    ]
+  }
+}
