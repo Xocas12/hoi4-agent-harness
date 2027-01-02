@@ -148,6 +148,10 @@ def watched(tmp_path, monkeypatch):
     folder.mkdir()
     watch = Watched(folder)
     monkeypatch.setattr(shared_read, "open_shared", watch.shared)
+    # and the copies bound by name at import: off Windows the real one is a plain open, which the
+    # watch would count as plain (CI's Linux and macOS jobs, 01-02)
+    for module in (sg, G):
+        monkeypatch.setattr(module, "open_shared", watch.shared)
     monkeypatch.setattr(builtins, "open", watch.open)
     monkeypatch.setattr(Path, "open", lambda self, mode="r", *a, **kw: watch.path_open(self, mode, *a, **kw))
     monkeypatch.setattr(sg, "_SAVE_BYTES", None)
