@@ -141,7 +141,10 @@ class Fixed(Refused):
     """#1568: a refusal of the order's own words (a mission name that is none, an order that is
     another screen's), which no newer save can change: the order is not placed again by one.
     U1459T asked for 26 saves to place a refused order again and none of them posted it; SOV's
-    'strategic_bomber' asked for one at every pass."""
+    'strategic_bomber' asked for one at every pass. #1582: every refusal that reads nothing
+    from the save is one (an id that is no number, no unit named, a region or a province the
+    map does not have or of the wrong kind, a missing argument, an unknown unit type, period or
+    level); a refusal by what the save shows stays a Refused."""
 
 
 # --- what the save shows ------------------------------------------------------------------------
@@ -350,7 +353,7 @@ def _move_target(w: World, prov: int, index) -> None:
     if kind in (None, "sea"):
         return
     if kind != "land":
-        raise Refused(f"province {prov} is a {kind}: a fleet moves to a sea province or a port")
+        raise Fixed(f"province {prov} is a {kind}: a fleet moves to a sea province or a port")
     held = port_holder(w, prov, index) if w.naval_bases else "?"
     if not held:
         raise Refused(f"province {prov} is land with no naval base: a fleet moves to a sea "
@@ -400,10 +403,10 @@ def _ids(args: dict, key: str, single: str) -> list[int]:
     out = []
     for item in items:
         if not re.fullmatch(r"[0-9]+", str(item).strip()):
-            raise Refused(f"{single} {item!r} is not an id (the air_navy_command view lists them)")
+            raise Fixed(f"{single} {item!r} is not an id (the air_navy_command view lists them)")
         out.append(int(str(item).strip()))
     if not out:
-        raise Refused(f"name the {key} by id (the air_navy_command view lists them)")
+        raise Fixed(f"name the {key} by id (the air_navy_command view lists them)")
     return out
 
 
@@ -414,13 +417,13 @@ def _region(args: dict, index, sea: set[int], *, want_sea: bool | None) -> int:
 
         found = region_id(index, rid) if rid and index is not None else None
         if found is None:
-            raise Refused(f"region {args.get('region')!r} is not a strategic region id or name")
+            raise Fixed(f"region {args.get('region')!r} is not a strategic region id or name")
         rid = str(found)
     n = int(rid)
     if sea and want_sea is True and n not in sea:
-        raise Refused(f"region {n} is land; this is flown or sailed over a sea region")
+        raise Fixed(f"region {n} is land; this is flown or sailed over a sea region")
     if sea and want_sea is False and n in sea:
-        raise Refused(f"region {n} is a sea region; this is flown over land")
+        raise Fixed(f"region {n} is a sea region; this is flown over land")
     return n
 
 
@@ -563,11 +566,11 @@ def plan_deploy(args: dict, text: str, me: str, w: World, index) -> Plan:
     name = str(args.get("unit") or "").strip()
     unit = units.get(name)
     if unit is None:
-        raise Refused(f"unit {name!r} is not an air unit type (common/units: "
-                      f"{', '.join(sorted(units)[:30]) or 'none read'})")
+        raise Fixed(f"unit {name!r} is not an air unit type (common/units: "
+                    f"{', '.join(sorted(units)[:30]) or 'none read'})")
     why = cannot_deploy(unit)
     if why:
-        raise Refused(f"{name} is not deployed by this order: {why}")
+        raise Fixed(f"{name} is not deployed by this order: {why}")
     have = stock(text, me)
     for archetype, per in unit.need.items():
         got = sum(n for eq, n in have.items() if _archetype(index, eq) == archetype)
@@ -576,7 +579,7 @@ def plan_deploy(args: dict, text: str, me: str, w: World, index) -> Plan:
                           "in stock")
     base = args.get("base")
     if not re.fullmatch(r"[0-9]+", str(base or "")):
-        raise Refused("deploy needs base, a base id (the air_navy_command view lists yours)")
+        raise Fixed("deploy needs base, a base id (the air_navy_command view lists yours)")
     bases = read_bases(text)
     b = bases.get(int(base))
     if b is None:
@@ -806,13 +809,13 @@ def plan_wing(args: dict, w: World, index=None, text: str = "", me: str = "") ->
         return Plan("CStratAirEnableMissionCommand", {**many, "region": rid},
                     f"wing(s) {ids} to region {rid}", "wing", tuple(ids), ("region", rid), steer)
     if not one:
-        raise Refused(f"{action} takes one wing")
+        raise Fixed(f"{action} takes one wing")
     x = wings[0]
     single = {"wing_id": x.id}
     if action == "rebase":
         base = args.get("base")
         if not re.fullmatch(r"[0-9]+", str(base or "")):
-            raise Refused("rebase needs base, an air base id (the air_navy_command view lists yours)")
+            raise Fixed("rebase needs base, an air base id (the air_navy_command view lists yours)")
         base = int(base)
         if base not in w.bases:
             raise Refused(f"there is no air base {base} in the last save")
@@ -833,13 +836,13 @@ def plan_wing(args: dict, w: World, index=None, text: str = "", me: str = "") ->
     if action == "period":
         p = str(args.get("period") or "").lower()
         if p not in PERIODS:
-            raise Refused(f"period is one of {', '.join(PERIODS)}, not {p!r}")
+            raise Fixed(f"period is one of {', '.join(PERIODS)}, not {p!r}")
         return Plan("CStratAirDayNightCommand", {**single, "period": PERIODS[p]},
                     f"wing {x.id} flies {p}", "wing", (x.id,), ("period", PERIODS[p]))
     if action == "aggressiveness":
         a = str(args.get("level") or "").lower()
         if a not in AGGRESSION:
-            raise Refused(f"level is one of {', '.join(AGGRESSION)}, not {a!r}")
+            raise Fixed(f"level is one of {', '.join(AGGRESSION)}, not {a!r}")
         return Plan("CStratAirChangeAggressivnessCommand", {**single, "level": AGGRESSION[a]},
                     f"wing {x.id} at {a}")
     if action == "split":
@@ -884,21 +887,21 @@ def plan_fleet(args: dict, w: World, index=None) -> Plan:
     if action == "engagement":
         rule = args.get("rule")
         if not re.fullmatch(r"[0-9]", str(rule if rule is not None else "")):
-            raise Refused("engagement needs rule, a number 0 to 9 (the task_forces view shows "
-                          "each task force's current one)")
+            raise Fixed("engagement needs rule, a number 0 to 9 (the task_forces view shows "
+                        "each task force's current one)")
         return Plan("CSetNavyEngagementCommand", {**many, "rule": int(rule)},
                     f"task force(s) {ids} engagement rule {rule}", "task_force", tuple(ids),
                     ("engagement", int(rule)))
     if action == "repair":
         mode = args.get("mode")
         if not re.fullmatch(r"[0-9]", str(mode if mode is not None else "")):
-            raise Refused("repair needs mode, a number 0 to 9")
+            raise Fixed("repair needs mode, a number 0 to 9")
         return Plan("CNavyRepairModeCommand", {**many, "mode": int(mode)},
                     f"task force(s) {ids} repair mode {mode}")
     if action == "move":
         prov = args.get("province")
         if not re.fullmatch(r"[0-9]+", str(prov or "")):
-            raise Refused("move needs province, a sea or port province id")
+            raise Fixed("move needs province, a sea or port province id")
         _move_target(w, int(prov), index)
         # #1235: the next save is read for it (a route that ends there, or there already); a
         # move is a voyage, not a standing state, so it is not posted again (Standing.claim)
@@ -907,12 +910,12 @@ def plan_fleet(args: dict, w: World, index=None) -> Plan:
                     f"task force(s) {ids} moving to province {prov}", "task_force",
                     tuple(t.id for t in tfs), ("moving_to", int(prov)))
     if len(ids) != 1:
-        raise Refused(f"{action} takes one task force")
+        raise Fixed(f"{action} takes one task force")
     t = tfs[0]
     if action == "home_base":
         prov = args.get("province")
         if not re.fullmatch(r"[0-9]+", str(prov or "")):
-            raise Refused("home_base needs province, the naval base's province")
+            raise Fixed("home_base needs province, the naval base's province")
         held = port_holder(w, int(prov), index) if w.naval_bases else "?"
         if not held:
             raise Refused(f"province {prov} has no naval base in the last save; a fleet is based "
@@ -1026,6 +1029,61 @@ CARRIED = ("CStratAirSetMissionCommand", "CStratAirEnableMissionCommand", "CStra
 def carried(plan: Plan) -> bool:
     """Whether a save asked for before ``plan`` was posted still places the next order."""
     return plan.command in CARRIED
+
+
+#: #1582: the commands that name a fleet, which the order's task force is looked up in the save
+#: for (an area and a home base are the whole fleet's). It is the one value a wing or fleet
+#: order posts that is read from the save and not given by the LLM.
+FLEET_NAMED = ("CSetFleetHomeBaseCommand", "CNavalMissionAddRegionCommand",
+               "CNavalMissionRemoveRegionCommand", "CNavalMissionSetRegionsCommand")
+#: The fleet_order actions that post one of them.
+FLEET_WIDE = ("add_region", "remove_region", "set_regions", "home_base")
+
+
+def from_save(plan: Plan) -> bool:
+    """#1582: whether ``plan`` posts a value read from the save it was placed by (the fleet a
+    task force is in). Every other command posts the ids and the values the LLM gave and
+    nothing else, so a newer save posts the same command: one the game's own check refused is
+    not placed a second time. U1573A placed 15 orders a second time. 14 of them posted the
+    same command for the same units, and the 11 whose outcome the log kept were refused again;
+    the fifteenth was a fleet's area, whose fleet had changed since the save in hand."""
+    return plan.command in FLEET_NAMED
+
+
+def named(args: dict, domain: str) -> list[int]:
+    """The unit ids an order's arguments name, read as :func:`_ids` reads them but refusing
+    nothing: what is no id is left out (the planner refuses the order for it)."""
+    key, single = ("wings", "wing") if domain == "air" else ("task_forces", "task_force")
+    raw = (args or {}).get(key, (args or {}).get(single))
+    items = raw if isinstance(raw, list) else [raw] if raw not in (None, "") else []
+    return [int(str(i).strip()) for i in items if re.fullmatch(r"[0-9]+", str(i).strip())]
+
+
+def _listed(value) -> list[int]:
+    items = value if isinstance(value, list) else [value] if value is not None else []
+    return [int(i) for i in items if re.fullmatch(r"[0-9]+", str(i))]
+
+
+def touches(plan: Plan) -> tuple[tuple[str, int], ...]:
+    """#1582: the units, ``(kind, id)`` with kind wing, task_force or fleet, that a save asked
+    for before ``plan`` was posted no longer shows as they are, with no claim to carry the
+    change: the wing a rebase, its cancel, a split or a disband names, the task forces of a
+    move, the fleet of an area or a home base (and the task force the order named). None for a
+    command of ``CARRIED`` and for a deploy, which changes no wing there was. A release: its
+    units, whose claims are gone. An order that names one of them is placed by a later save;
+    every other order is placed by the save in hand (#1557 had one mark for the whole route:
+    U1573A's ENG rebased six wings 7 to 14 s apart and each asked for a save of its own)."""
+    ids = tuple(int(i) for i in plan.ids)
+    if plan.release:
+        return tuple((plan.kind or "wing", i) for i in ids)
+    if carried(plan) or plan.command == "CDeployAirWingCommand":
+        return ()
+    if plan.command in FLEET_NAMED:
+        return (*(("fleet", f) for f in _listed(plan.values.get("tf_id"))),
+                *(("task_force", i) for i in ids))
+    if "wing_id" in plan.values or plan.kind == "wing":
+        return tuple(("wing", i) for i in ids or _listed(plan.values.get("wing_id")))
+    return tuple(("task_force", i) for i in ids or _listed(plan.values.get("tf_id")))
 
 
 def as_ordered(w: World, book: Standing) -> World:

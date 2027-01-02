@@ -1873,8 +1873,9 @@ class AirNavyRoute(_Filter, _Route):
     that one is new enough, and by one asked for at once otherwise, as a deploy and a split
     always are (#1557). It is refused there when the screen would not offer it
     (airnavy_cmd.plan_wing, plan_fleet), and the engine's own check, with its class tests on,
-    decides the rest. An order refused as an older save placed it is placed once more, by a
-    save asked for at once. After a post the route sends the
+    decides the rest. An order refused by what an older save shows is placed once more, by a
+    save asked for at once; one the game's own check refused is, when its command carries a
+    value read from the save (#1582). After a post the route sends the
     agreeing steering order through the mod and claims the unit in its standing book; the
     standing pass reads the order back from the next save (:meth:`keep`). ``domains``: the
     domains at command (``air``, ``navy``); ``unproven``: those whose static layouts may be
@@ -1886,10 +1887,7 @@ class AirNavyRoute(_Filter, _Route):
     #: are the game's AI's again: none is held, and the standing pass gives nothing again.
     away = ""
     _back = False
-    #: #1557: the moment of this route's last order that a save from before it does not place
-    #: the next order by (airnavy_cmd.carried; None: none yet); and the save the last review
-    #: looked at: who asked for it with which count, and when
-    _stale = None
+    #: #1557: the save the last review looked at: who asked for it with which count, and when
     _reviewed = None
     _looked = float("-inf")
 
@@ -1919,6 +1917,10 @@ class AirNavyRoute(_Filter, _Route):
         self._ask = threading.local()
         #: #1557: the orders posted that no save has been read back for yet (under book.lock)
         self._readbacks: list[dict] = []
+        #: #1582: for each unit this route posted an order on that no claim carries, the moment
+        #: after the last such post (airnavy_cmd.touches; under book.lock). A save asked for
+        #: before it does not place an order that names the unit
+        self._marks: dict[tuple[str, int], object] = {}
 
     _stamp = EventRoute._stamp
     _save = EventRoute._save
@@ -1964,13 +1966,52 @@ class AirNavyRoute(_Filter, _Route):
             self._backs()[:] = [b for b in self._backs()
                                 if not (b["plan"].kind == kind and set(b["plan"].ids) <= ids)]
 
-    def _changed(self) -> None:
-        """What this route has just posted changes what a later order reads, and no claim
-        carries it (#1557): from now on an order is placed by a save asked for after this."""
+    def _marked(self) -> dict:
+        return self.__dict__.setdefault("_marks", {})
+
+    def _touched(self, units) -> None:
+        """What this route has just posted changed ``units`` (``(kind, id)``,
+        airnavy_cmd.touches), and no claim carries it (#1557): from now on an order that names
+        one of them is placed by a save asked for after this. #1582: only such an order. Every
+        other one is placed by the save in hand."""
         from . import save_guard
 
+        units = tuple(units)
+        if not units:
+            return
         with self.book.lock:                    # an order's thread and the pass's: in order
-            self._stale = save_guard.now()
+            mark = save_guard.now()
+            for unit in units:
+                self._marked()[unit] = mark
+
+    def _last_mark(self, units):
+        """The latest of the moments :meth:`_touched` set for ``units``; None without one."""
+        with self.book.lock:
+            marks = [m for unit in units if (m := self._marked().get(unit)) is not None]
+        return max(marks, key=lambda m: m.tick, default=None)
+
+    def _names(self, domain: str, args: dict) -> set[tuple[str, int]]:
+        """The units an order names: its wings or task forces, and for an area or a home base
+        order the fleet each task force is in by the last save this route read (those orders
+        are the whole fleet's). Never refuses: what is no id names nothing."""
+        from . import airnavy_cmd as anc
+
+        ids = anc.named(args, domain)
+        units = {("wing" if domain == "air" else "task_force", i) for i in ids}
+        if domain == "navy" and str(args.get("action") or "").lower() in anc.FLEET_WIDE:
+            fleets = getattr(self, "_fleet_of", None) or {}
+            units |= {("fleet", fleets[i]) for i in ids if fleets.get(i)}
+        return units
+
+    def _need(self, units):
+        """What the save an order on ``units`` is placed by has to pass (#1582): asked for
+        after this route's last post that changed one of them with no claim to carry it, no
+        longer ago than one gap and FRESH_S (#1557: the oldest a save gets while the saves that
+        can wait keep coming), and no more game days ago than ``HOI4_SAVE_ORDER_DAYS``."""
+        from . import save_guard
+
+        return save_guard.after(self._last_mark(units), save_guard.every() + save_guard.FRESH_S,
+                                save_guard.order_days())
 
     def _after_posts(self, taken, plan) -> bool:
         """Whether the save just read was asked for after the last post of every standing order
@@ -2062,10 +2103,16 @@ class AirNavyRoute(_Filter, _Route):
             # are the same order. Each half is posted; the first that fails answers for the rest, and
             # what went before it stands (#1585: _PARTS)
             ack = None
-            for part in halves:
+            for n, part in enumerate(halves):
                 ack = self._send(channel, replace(plan, values=part))
                 if ack is None or isinstance(ack, cmdchannel.Pending) or ack.refused \
                         or not ack.posted:
+                    if n:
+                        # #1582: the half before this one is in force (#1585: the answer
+                        # claims and names it), and no save in hand shows its units
+                        from . import airnavy_cmd as anc
+
+                        self._touched(anc.touches(plan))
                     return ack
             return ack
         from . import save_guard
@@ -2138,16 +2185,17 @@ class AirNavyRoute(_Filter, _Route):
         try:
             channel = self._ready()
             # #1557: an order never waits for a save that is due later. The newest one places
-            # it when it was asked for after this route's last order that changes what a later
-            # order reads, and no longer ago than one gap and FRESH_S (the oldest a save gets
-            # while the saves that can wait keep coming); else one is asked for at once. A
+            # it when it is new enough (_need; #1582: asked for after this route's last post
+            # on a unit the order names, not after its last post on any unit, and no more game
+            # days ago than the limit); else one is asked for at once. A
             # deploy and a split always ask: the wing they make is told from the others by
             # what the save before the order shows (the book's list of the wings there were,
             # and the highest wing number, by which the new wing is held at once, #1519), and
             # a wing made since an older save would be taken for it.
             makes_a_wing = domain == "air" and str(args.get("action") or "") in ("deploy", "split")
-            need = (save_guard.now() if makes_a_wing else
-                    save_guard.after(self._stale, save_guard.every() + save_guard.FRESH_S))
+            units = self._names(domain, args)
+            need = save_guard.now() if makes_a_wing else self._need(units)
+            fleets_seen = 0
             partly = ""
             while True:
                 text = self._read(channel, need, why=f"{self.tag}'s read before a {name.replace('_', ' ')}"
@@ -2160,6 +2208,18 @@ class AirNavyRoute(_Filter, _Route):
                 with parsing(self.tag):
                     world = anc.world(text, self.tag)
                 self._fleets(world)
+                # #1582: the fleet of a named task force as this save shows it. Where the last
+                # save read had it in another fleet (the game's AI moves task forces between
+                # fleets), an area or a home base this route set for this fleet after the save
+                # was asked for is not in it: once more, by a save asked for after that
+                more = self._names(domain, args) - units
+                if more and age is not None and fleets_seen < 2:
+                    fleets_seen += 1
+                    units |= more
+                    late = self._last_mark(more)
+                    if late is not None and not self._serves(taken, late):
+                        need = self._need(units)
+                        continue
                 # what this route posted since that save was asked for is put over it: the
                 # orders of one answer are placed by one save
                 seen = anc.as_ordered(world, self.book)
@@ -2176,7 +2236,7 @@ class AirNavyRoute(_Filter, _Route):
                 if plan.release:
                     self.book.claim(plan, world.hour)
                     self._released(plan)
-                    self._changed()                 # its claims are gone: the save alone again
+                    self._touched(anc.touches(plan))    # its claims are gone: the save alone again
                     return Delivered("live", True, text=f"{name}: {plan.what}")
                 if self.book.repeats(plan) and self._after_posts(taken, plan) \
                         and all(anc.in_force(world, plan, i) for i in plan.ids):
@@ -2204,12 +2264,16 @@ class AirNavyRoute(_Filter, _Route):
                     # answer said "refused" while 4 wings had the region and had lost their
                     # mission to it. What was taken stands: claimed, followed and said
                     plan, partly = _taken_part(plan, parts, ack)
-                    ack = replace(ack, posted=True, refused="", guard=False)
+                    ack = cmdchannel.Ack(getattr(ack, "seq", 0), posted=True,
+                                         line=getattr(ack, "line", ""))
                     break
                 if age is None or again or ack is None or isinstance(ack, cmdchannel.Pending) \
-                        or ack.refused or ack.posted:
+                        or ack.refused or ack.posted or not anc.from_save(plan):
+                    # (#1582: a command that carries nothing read from the save is the same
+                    # by any save, so the game's refusal of it stands: airnavy_cmd.from_save)
                     break
-                # the game's own check refused it as that older save placed it: once more too
+                # the game's own check refused it as that older save placed it, and it names a
+                # fleet read from that save: once more too
                 again = f"placed by {of}, the game's own check refused it{cmdchannel.said(ack)}"
                 need = save_guard.now()
         except anc.Refused as exc:
@@ -2229,13 +2293,19 @@ class AirNavyRoute(_Filter, _Route):
             self._log(f"airnavy {self.tag}: {name} failed: {type(exc).__name__}: {exc}")
             return Delivered("live", False, text=f"{name} not posted: {type(exc).__name__}: {exc}")
         if ack is None or isinstance(ack, cmdchannel.Pending):
+            # #1582: it may be in force all the same, and nothing is claimed for it: the next
+            # order on its units is placed by a save asked for after this
+            self._touched(anc.touches(plan))
             return Delivered("live", False, pending=True,
                              text=f"{name} {plan.what}: sent by command, not answered yet")
         if ack.refused:
             return Delivered("live", False, text=f"{name} {plan.what} not posted: {ack.refused}")
         if not ack.posted:
             twice = (f"; a save asked for just now did not change that (before that, {again})"
-                     if again else "")
+                     if again else
+                     f"; it was placed by {of}, and a save of now would post the same order (it "
+                     "names the units and the values you gave, nothing read from a save)"
+                     if age is not None else "")
             return Delivered("live", False, guard=True,
                              text=f"{name} {plan.what} refused by the game's own check"
                                   f"{cmdchannel.said(ack)}{self._why_refused(plan, world)}{twice}")
@@ -2255,9 +2325,10 @@ class AirNavyRoute(_Filter, _Route):
             # the claim and its moment: a save asked for before now does not show the order
             cleared = self.book.claim(plan, world.hour, world, mark=save_guard.now()) or ""
             self._hold_next(plan, world)
-        if not anc.carried(plan) or "could not be set again" in steered:
-            # #1557: the next order reads what this one changed, and no claim carries it
-            self._changed()
+        # #1557, #1582: the next order on these units reads what this one changed, and no claim
+        # carries it (nor a mission the region order reset and that could not be set again)
+        self._touched(anc.touches(plan) + (tuple(("wing", i) for i in plan.ids)
+                                           if "could not be set again" in steered else ()))
         after = (self._after(channel, plan, name) if followed
                  else "the next save is not read for this one")
         if plan.warn and "out of reach" not in after:
@@ -2572,8 +2643,8 @@ class AirNavyRoute(_Filter, _Route):
                 plan = anc.Plan(claim.command, claim.values, claim.what)
                 ack = self._send(channel, plan)
                 claim.after = save_guard.now()  # whatever came of it: no save from before says
-                if not anc.carried(plan):
-                    self._changed()             # a fleet's area given again: the next order's read
+                # a fleet's area given again: the next order's read of that fleet
+                self._touched(anc.touches(replace(plan, kind=claim.kind, ids=(claim.id,))))
                 ok = bool(ack) and not getattr(ack, "refused", None) and getattr(ack, "posted", False)
                 follow = self._follow(channel, claim.command, claim.values, world) if ok else ""
                 by = claim.by or "the game"
