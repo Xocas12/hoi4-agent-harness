@@ -1668,7 +1668,7 @@ class RaidRoute(_Route):
         more, more_note = self.sweep(date)
         return got + more, "; ".join(n for n in (note, more_note) if n)
 
-    def sweep(self, date: str | None) -> tuple[list, str]:
+    def sweep(self, date: str | None, now: Callable | None = None) -> tuple[list, str]:
         """#1502: the game's "Incoming Raids Detected" alert, and the hit that follows, read from
         the game itself once a game day (cmdchannel.raid_sweep: the raids aimed at this country
         that its intelligence has detected, and no other; the window comes from the game, so no
@@ -1715,6 +1715,15 @@ class RaidRoute(_Route):
                                 "cannot read")
             return out, "; ".join(notes + ([why] if why else []))
         self.__dict__.setdefault("_warn_whys", {}).pop("game", None)
+        turned = self._day_after_answer(day, now)
+        if turned:
+            # #1616: the game answers with what it holds when it answers, and the day can turn
+            # while the post waits (seconds under load): the answer is the later day's, so it is
+            # dated by the game's date after it, never before (a raid that ended on the new day
+            # was told as ended the day before)
+            notes.append(f"incoming raids: the game day turned from {day} to {turned} while the "
+                         "read waited for its answer: dated " + turned)
+            day, again = turned, False
         self._warned_day = day               # a failed read is tried again on the next beat
         tags = {v: k for k, v in (self.indexes() or {}).items()}
         saved = len(out)
@@ -1737,6 +1746,20 @@ class RaidRoute(_Route):
                      f"{len(out) - saved} new, answer {answer} "
                      f"({cost} us)")
         return out, "; ".join(notes)
+
+    @staticmethod
+    def _day_after_answer(day: str, now: Callable | None) -> str | None:
+        """#1616: the game's date once the answer is in, when it is later than ``day`` (the date
+        read before the post); None when it is the same day, unknown or unreadable."""
+        from .game_calendar import days_between
+
+        if now is None:
+            return None
+        try:
+            later = (now() or "")[:10]
+            return later if later and days_between(day, later) > 0 else None
+        except Exception:  # noqa: BLE001 - a bad date read keeps the date read before the post
+            return None
 
     def _hits(self, found: list[dict], tags: dict, day: str) -> list:
         """#1502 W1b: a launched raid on us has ended, told on the day: one the last read showed

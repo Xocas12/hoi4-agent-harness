@@ -2238,7 +2238,9 @@ class Responder:
         # game day is logged there is nothing to read for (W1b read one "1936-01-01")
         date = (log_date(self._game_log()) if self._game_log() else None) \
             or getattr(self, "_log_date_seen", None)
-        alerts, note = sweep(date)
+        # #1616: and again once the game has answered, which dates the answer if the day turned
+        alerts, note = sweep(date, now=lambda: log_date(self._game_log())
+                             if self._game_log() else None)
         if note:
             self._log(f"responder {self.tag}: {note}")
         woke = self.fast_wake(alerts) if alerts else []
