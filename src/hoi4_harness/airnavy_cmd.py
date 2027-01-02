@@ -249,8 +249,61 @@ def _transfer_base(w: World, x: dict) -> int | None:
 
 
 def world(text: str, me: str) -> World:
-    """``me``'s wings, the air bases it may use, its task forces and fleets, from a save."""
+    """``me``'s wings, the air bases it may use, its task forces and fleets, from a save.
+
+    One reading for a save's text and a country, shared by whoever asks (#1634). The orders of
+    one answer are placed by one save, and the standing pass reads that save too; each made the
+    reading again, up to a second of computing, some of them at the same moment (in the live
+    run U1599A about half of a seat's readings were of the save it had just read). The second
+    to ask now takes the first one's, and waits for it while it is still being made
+    (savegame.text_memo_once). A save with another text is read anew; so is the save watch's
+    own copy of a save, which the command view is given in a look.
+
+    The World handed out is the shared one, so nobody changes it: what the route posted since
+    the save was asked for is put over a copy (``as_ordered``), never into it."""
     me = me.upper()
+
+    def make() -> World:
+        _count(1)
+        return _read_world(text, me)
+
+    got = sg.text_memo_once(text, (_READING, me), make)
+    _count(0)
+    return got
+
+
+#: The memo's name for a country's reading of a save (savegame.text_memo).
+_READING = "airnavy_world"
+#: #1634: ``[the readings handed out in this process since its start, how many of them were
+#: made]``. The others were taken from one made before, by another order, the standing pass
+#: or the view. The standing pass says both in the log (deskcmd.AirNavyRoute), so a run shows
+#: how much of the readings' computing the sharing took away.
+READINGS = [0, 0]
+_COUNTING = threading.Lock()
+
+
+def _count(at: int) -> None:
+    with _COUNTING:
+        READINGS[at] += 1
+
+
+def held_world(text: str, me: str) -> World | None:
+    """The reading of ``text`` for ``me`` when it has been made, else None. For a caller that
+    takes a heavy turn to make the reading (deskcmd.AirNavyRoute), which it then need not."""
+    got = sg.memo_held(text, (_READING, me.upper()))
+    if got is not None:
+        _count(0)
+    return got
+
+
+#: How ``world`` is asked whether it holds a reading. A stand-in for ``world`` (a test's) has
+#: no such thing, and is then asked for the reading itself.
+world.held = held_world
+
+
+def _read_world(text: str, me: str) -> World:
+    """The reading itself, made anew: ``world`` without the sharing. It waits for nothing (no
+    heavy turn, no lock), which text_memo_once needs of it."""
     w = World(hour=_hour(text))
     w.bases = an.read_air_bases(text)
     body = _root(text, "strategic_air")

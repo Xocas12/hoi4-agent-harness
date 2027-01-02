@@ -443,6 +443,52 @@ def text_memo(text: str, key, make):
     return value
 
 
+def memo_held(text: str, key, default=None):
+    """The value ``text_memo`` holds for ``text`` and ``key`` now, ``default`` without one.
+    Nothing is made and no text's memos are moved."""
+    held = _TEXT_MEMO
+    if held is not None and held[0] is text:
+        return held[1].get(key, default)
+    for entry in list(_OLDER_MEMOS):
+        if entry[0] is text:
+            return entry[1].get(key, default)
+    return default
+
+
+#: #1634: the values text_memo_once is making: ``(id of the text, key)`` -> ``[its lock, how
+#: many threads are at it]``, under _MEMO_LOCK. An entry is there only while a thread is at it,
+#: and that thread holds the text, so the id names no other text meanwhile.
+_MAKING: dict[tuple, list] = {}
+
+
+def text_memo_once(text: str, key, make):
+    """``text_memo`` for a value that takes long to make and that several threads ask for at
+    the same time (#1634: the reading of a save an order is placed by). The first to ask makes
+    it. The others wait for that one and take its value, and make none of their own: a memo
+    alone lets each of them make it.
+
+    The wait is only for the making itself, which the one who waits would else do as well, so
+    nobody waits longer than before. For that ``make`` must wait for nothing: it asks for no
+    heavy turn (a caller that wants one for the making takes it before it calls this, and a
+    thread with a turn in its hand may then wait here for a maker that never needs it), and
+    it does not ask for the same value itself. When ``make`` raises, nothing is kept, and the
+    next to ask makes the value again."""
+    slot = (id(text), key)
+    with _MEMO_LOCK:
+        entry = _MAKING.get(slot)
+        if entry is None:
+            entry = _MAKING[slot] = [threading.Lock(), 0]
+        entry[1] += 1
+    try:
+        with entry[0]:
+            return text_memo(text, key, make)
+    finally:
+        with _MEMO_LOCK:
+            entry[1] -= 1
+            if not entry[1]:
+                _MAKING.pop(slot, None)
+
+
 def keep_memos_of(*texts: str) -> None:
     """Let go of the memos kept over a text that is none of ``texts``, and of that text with
     them (hooks.settle_texts, #1418). Not where the last few are kept (keep_several): readers

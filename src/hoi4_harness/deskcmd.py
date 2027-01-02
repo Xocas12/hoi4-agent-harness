@@ -51,6 +51,9 @@ EVENT, ACTION, SAVE = "CSelectEventOptionCommand", "CDiplomaticActionCommand", "
 EVENT_ORDER, STEER_ORDER = "answer_events", "diplomacy_steer"
 #: Seconds to wait for the save the route asked for.
 SAVE_WAIT_S = 90.0
+#: #1634: the wing and fleet route says how many readings of a save were made and how many
+#: were taken from one made before, in the log, this often at the most.
+READINGS_SAID_S = 60.0
 #: Seconds a failed try is not repeated (a production answer's rule, prodcmd.FRESH_S).
 WAIT_S = 30.0
 _PLAYER = re.compile(r'(?m)^player="([A-Z][A-Z0-9]{2})"')
@@ -2038,6 +2041,37 @@ class AirNavyRoute(_Filter, _Route):
         """What the save guard gave this thread's last read (save_guard.Saved), None without one."""
         return getattr(self.__dict__.get("_ask"), "saved", None)
 
+    def _world_of(self, text: str, *, first: bool = True):
+        """This country's reading of a save's ``text`` (airnavy_cmd.world). The one another
+        order or the standing pass made of the same text is taken as it is, with no heavy
+        turn asked for (#1634). Else it is made here under the parse's turn
+        (``first``: as :func:`parsing`), or waited for when another thread is making it now.
+        The turn is asked for before the reading, so nothing waits for a turn while others
+        wait for its reading."""
+        from . import airnavy_cmd as anc
+
+        held = getattr(anc.world, "held", None)     # (a stand-in for world, a test's, has none)
+        world = held(text, self.tag) if held is not None else None
+        if world is None:
+            with parsing(self.tag, first=first):
+                world = anc.world(text, self.tag)
+        return world
+
+    def _say_readings(self) -> None:
+        """#1634, in the log once a minute at the most and only when it has changed: how many
+        readings of a save this process handed out since its start, and how many of them it
+        made. The others were taken from one made before (airnavy_cmd.world): that is the
+        computing the sharing saves, and a run can say how much it was."""
+        from . import airnavy_cmd as anc
+
+        now, counts = self._clock(), tuple(anc.READINGS)
+        last = self.__dict__.get("_readings_said")      # (none yet, or a route without __init__)
+        if last is not None and (counts == last[1] or now - last[0] < READINGS_SAID_S):
+            return
+        self._readings_said = (now, counts)
+        self._log(f"airnavy {self.tag}: readings of a save since the start: {counts[0]} asked "
+                  f"for, {counts[1]} made, {counts[0] - counts[1]} taken from one made before")
+
     @staticmethod
     def _serves(taken, need) -> bool:
         """Whether the save just read was asked for after ``need``. A save that is the read's
@@ -2415,8 +2449,7 @@ class AirNavyRoute(_Filter, _Route):
                 age = save_guard.shared_age(taken) if taken is not None else None
                 of = (f"the save of {an.save_date(text) or 'an unknown date'} "
                       f"(asked for {age or 0:.0f} s ago)")
-                with parsing(self.tag):
-                    world = anc.world(text, self.tag)
+                world = self._world_of(text)
                 self._fleets(world)
                 # #1582: the fleet of a named task force as this save shows it. Where the last
                 # save read had it in another fleet (the game's AI moves task forces between
@@ -2602,8 +2635,7 @@ class AirNavyRoute(_Filter, _Route):
             try:
                 text = self._read(channel, save_guard.now(),
                                   why=f"{self.tag}'s read after a deploy (the new wing's number)")
-                with parsing(self.tag):
-                    world = anc.world(text, self.tag)
+                world = self._world_of(text)
             except Exception as exc:  # noqa: BLE001 - posted all the same
                 return (f"the save after it could not be read ({exc}); the new wing is held from "
                         "the game's AI once a save shows it")
@@ -2625,8 +2657,7 @@ class AirNavyRoute(_Filter, _Route):
             try:
                 text = self._read(channel, save_guard.now(),
                                   why=f"{self.tag}'s read after a split (the new wing's number)")
-                with parsing(self.tag):
-                    world = anc.world(text, self.tag)
+                world = self._world_of(text)
             except Exception as exc:  # noqa: BLE001 - posted all the same
                 return f"the save after it could not be read ({exc})"
             held = self.book.follow_splits(world)
@@ -2879,8 +2910,8 @@ class AirNavyRoute(_Filter, _Route):
                 why = f"{self.tag}'s standing orders' check"
             text = self._read(channel, need, first=False, spaced=True, why=why)
             taken = self._taken()
-            with parsing(self.tag, first=False):
-                world = anc.world(text, self.tag)
+            world = self._world_of(text, first=False)
+            self._say_readings()
             self._fleets(world)
             out += self._read_back(taken, world, an.save_date(text))
             mark = taken.mark if taken is not None else None
