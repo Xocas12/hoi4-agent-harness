@@ -138,6 +138,21 @@ def _command_routes_end_with_the_test():
 
 
 @pytest.fixture(autouse=True)
+def _holds_end_with_the_test(monkeypatch):
+    """A hold that a test leaves open is not a hold of this process for the next one (#1640).
+    save_guard asks for no save that can wait while a hold of the process holds the clock
+    (clock.holding_here, #1557). A test's held game never ends its hold, and the tests' timer
+    keeps every timer it made and with it the hold (test_481_clock_hold.Timer.made), so the
+    standing pass of every later test was told ``a hold has the game paused for a decision``
+    and asked for no save. Each test has a set of holds of its own."""
+    import weakref
+
+    from hoi4_harness import clock
+
+    monkeypatch.setattr(clock, "_HOLDS", weakref.WeakSet())
+
+
+@pytest.fixture(autouse=True)
 def _no_real_user_folder(monkeypatch, request):
     """Every lookup of the user folder finds a folder that does not exist, as on a machine
     without the game, instead of the person's Documents (#683); the map cache is the test
