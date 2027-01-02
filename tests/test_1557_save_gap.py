@@ -478,11 +478,25 @@ def test_1557_the_save_after_a_deploy_is_asked_for_at_once_and_the_new_wing_is_h
         ask(depot)                              # another country's save, seconds ago
     start = depot.t
     got = r(TAC)
-    assert got.ok and "placed by the save of 1945.6.21.12" in got.text
+    # the save before a deploy is its own too, whatever the newest one's age: the wing it
+    # makes is told from the others by what that save shows
+    assert got.ok and "placed by" not in got.text
     assert "the next save shows it as wing 1290, held from the game's AI" in got.text
-    assert len(depot.asked) == 2 and depot.asked[1] - depot.asked[0] < 10.0 < G.every()
-    assert depot.t - start < 2 * depot.write_s
+    assert len(depot.asked) == 3 and depot.asked[2] - depot.asked[0] < 20.0 < G.every()
+    assert depot.t - start < 3 * depot.write_s
     assert r.held_units() == [("wing", 1290)]
+
+
+def test_1557_a_split_is_placed_by_a_save_of_its_own_whatever_the_newest_ones_age(rig):
+    r = route(rig)
+    with acting(G._Process()):
+        ask(rig)                                # another country's save, seconds ago
+    assert r(MISSION).ok and len(rig.asked) == 1    # a plain order is placed by that save
+    got = r({"name": "wing_order", "arguments": {"action": "split", "wing": 28, "planes": 10}})
+    assert got.ok and "placed by" not in got.text
+    # one save before the split and one after it, each asked for at once
+    assert len(rig.asked) == 3 and rig.asked[2] - rig.asked[0] < 20.0 < G.every()
+    assert [c for _t, c in rig.commands][-1] == "CStratAirSplitCommand"
 
 
 # --- (d) the read-back ---------------------------------------------------------------------------

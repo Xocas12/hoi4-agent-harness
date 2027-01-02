@@ -1740,10 +1740,11 @@ AIRNAVY_ORDERS = ("wing_order", "fleet_order")
 class AirNavyRoute(_Filter, _Route):
     """``route(order, rule) -> Delivered`` for ``wing_order`` and ``fleet_order`` (#1084), the
     air and navy screens' own commands (#1058). The order is placed by the newest save when
-    that one is new enough, and by one asked for at once otherwise (#1557); it is refused there
-    when the screen would not offer it (airnavy_cmd.plan_wing, plan_fleet), and the engine's own
-    check, with its class tests on, decides the rest. An order refused as an older save placed
-    it is placed once more, by a save asked for at once. After a post the route sends the
+    that one is new enough, and by one asked for at once otherwise, as a deploy and a split
+    always are (#1557). It is refused there when the screen would not offer it
+    (airnavy_cmd.plan_wing, plan_fleet), and the engine's own check, with its class tests on,
+    decides the rest. An order refused as an older save placed it is placed once more, by a
+    save asked for at once. After a post the route sends the
     agreeing steering order through the mod and claims the unit in its standing book; the
     standing pass reads the order back from the next save (:meth:`keep`). ``domains``: the
     domains at command (``air``, ``navy``); ``unproven``: those whose static layouts may be
@@ -1980,8 +1981,14 @@ class AirNavyRoute(_Filter, _Route):
             # #1557: an order never waits for a save that is due later. The newest one places
             # it when it was asked for after this route's last order that changes what a later
             # order reads, and no longer ago than one gap and FRESH_S (the oldest a save gets
-            # while the saves that can wait keep coming); else one is asked for at once.
-            need = save_guard.after(self._stale, save_guard.every() + save_guard.FRESH_S)
+            # while the saves that can wait keep coming); else one is asked for at once. A
+            # deploy and a split always ask: the wing they make is told from the others by
+            # what the save before the order shows (the book's list of the wings there were,
+            # and the highest wing number, by which the new wing is held at once, #1519), and
+            # a wing made since an older save would be taken for it.
+            makes_a_wing = domain == "air" and str(args.get("action") or "") in ("deploy", "split")
+            need = (save_guard.now() if makes_a_wing else
+                    save_guard.after(self._stale, save_guard.every() + save_guard.FRESH_S))
             while True:
                 text = self._read(channel, need, why=f"{self.tag}'s read before a {name.replace('_', ' ')}"
                                   + (" (again: as placed by an older save it was refused)" if again else ""))

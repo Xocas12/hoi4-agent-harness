@@ -629,15 +629,16 @@ measure; nothing here was timed beside a game.
   over what the save shows (`airnavy_cmd.as_ordered`), so the orders of one answer are placed
   by one save; in any other case a save is asked for at once. An order refused as such an
   older save placed it is placed once more by a save asked for at once, and the answer says
-  so. The unit is claimed and on the AI filter's list from the post; the save after a deploy
-  or a split is asked for at once, since only a save has the new wing's number. Every other
+  so. The unit is claimed and on the AI filter's list from the post. A deploy and a split
+  ask for a save at once before the order and after it: the wing they make is told from the
+  others by what the save before the order shows, and only a save has its number. Every other
   order is read back by the standing pass (`standing-<TAG>`) from the next save asked for
   after it: the answer says that it waits for that save, and the LLM is told again only when
   the save does not show the order. A standing order is judged, and given again, only by a
   save asked for after its own last post (`Claim.after`). Every save asked for and every
   request served by another's is in the log with its purpose (`save asked for: GER's read
   before a wing order (at once; ...)`, `save shared: ...`). Replaying the run's 68 requests
-  under these rules gives 36 saves at 60 s and 43 at 20 s (an estimate: it takes the orders
+  under these rules gives 38 saves at 60 s and 45 at 20 s (an estimate: it takes the orders
   of one answer as posted within seconds, which is what the change is for).
 * The lines say where the time went. The build line ends with the seconds of each part (`log`,
   `own save`, `public read`, `public save`, `render`, `write`) and the log passes since the
