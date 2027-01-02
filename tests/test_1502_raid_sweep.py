@@ -123,10 +123,11 @@ def test_1502_once_a_game_day_and_once_per_raid(fresh):
     first = chan.sent[0]
     # W1: the window comes from the game, not from a save (TOP_RAID_ID is not asked)
     assert first.args[0] == 0 | r.WARN_WINDOW << 32 and first.args[1] >> 32 == 5
-    assert r.warn("1945.07.10.18") == ([], "")           # the same day: no read
-    assert len(chan.sent) == 1
+    # #1569: 504 is under way, so the same day is read again, and nothing new says nothing
+    assert r.warn("1945.07.10.18") == ([], "")
+    assert len(chan.sent) == 2
     again, note = r.warn("1945.07.11.01")                 # the next day: read, nothing new
-    assert again == [] and len(chan.sent) == 2 and "0 new, answer 500:" in note
+    assert again == [] and len(chan.sent) == 3 and "0 new, answer 500:" in note
 
 
 def test_1502_a_raid_the_save_said_first_is_not_said_again(fresh):

@@ -390,6 +390,9 @@ class Profile:
     #: game's AI by the command DLL's filter. #1459: unless aifilter= names some, or says off,
     #: they are :func:`default_filter`'s (air and navy at command in the commander preset)
     aifilter: frozenset = frozenset()
+    #: whether the harness slows an unattended game its LLM countries cannot follow (pacer.py,
+    #: #1567): auto or off
+    pace: str = "auto"
 
     def level(self, domain: str) -> str:
         return self.levels[domain]
@@ -490,6 +493,8 @@ class Profile:
             parts.append("conc=micro")
         if self.pause != "auto":
             parts.append(f"pause={self.pause}")
+        if self.pace != "auto":
+            parts.append(f"pace={self.pace}")
         if self.aifilter != default_filter(self.preset, self.levels):
             # only what differs from the preset's own is written, so parse() reads it back
             parts += [f"aifilter={d}" for d in sorted(self.aifilter)] or ["aifilter=off"]
@@ -583,12 +588,12 @@ def _pairs(spec: str) -> tuple[str | None, list[tuple[str, str]]]:
 def build(preset: str | None = None, pairs: Iterable[tuple[str, str]] = (),
           unproven: Iterable[str] = (), unpaired: bool = False,
           unknown_routes: Iterable[str] = (), nohold: bool = False, pause: str = "auto",
-          conc: bool = False, aifilter: Iterable[str] = ()) -> Profile:
+          conc: bool = False, aifilter: Iterable[str] = (), pace: str = "auto") -> Profile:
     """A profile: the preset's levels, then each ``(domain, level)`` pair (``unproven=<domain>``,
-    ``unpaired=micro``, ``nohold=micro``, ``conc=micro``, ``pause=<mode>`` and
+    ``unpaired=micro``, ``nohold=micro``, ``conc=micro``, ``pause=<mode>``, ``pace=<mode>`` and
     ``aifilter=<air|navy|off>`` are the options). With no ``aifilter`` named the filter is
     :func:`default_filter`'s; a domain named holds that one only; ``off`` holds none."""
-    from . import pausing
+    from . import pacer, pausing
 
     name = (preset or DEFAULT_PRESET).lower()
     if name not in PRESETS:
@@ -613,6 +618,8 @@ def build(preset: str | None = None, pairs: Iterable[tuple[str, str]] = (),
                 pause = pausing.word(value)
             except ValueError as exc:
                 raise ControlError(str(exc)) from None
+        elif k == "pace":
+            pace = value
         else:
             domain = _domain(key)
             levels[domain] = _level(domain, value)
@@ -622,7 +629,7 @@ def build(preset: str | None = None, pairs: Iterable[tuple[str, str]] = (),
     if bad:
         raise ControlError(f"unproven= takes {', '.join(UNPROVEN)}, not {', '.join(sorted(bad))}")
     try:
-        pause = pausing.word(pause)
+        pause, pace = pausing.word(pause), pacer.word(pace)
     except ValueError as exc:
         raise ControlError(str(exc)) from None
     off = [w for w in filter_words if w in AI_FILTER_OFF]
@@ -637,7 +644,7 @@ def build(preset: str | None = None, pairs: Iterable[tuple[str, str]] = (),
     if nohold and conc:
         raise ControlError("nohold=micro and conc=micro both change the hold pass: name one")
     return Profile(levels, name, frozenset(unproven_set), bool(unpaired), tuple(unknown_routes),
-                   bool(nohold), pause, bool(conc), frozenset(filter_set))
+                   bool(nohold), pause, bool(conc), frozenset(filter_set), pace)
 
 
 def parse(spec: str | Mapping | None) -> Profile:
@@ -662,13 +669,14 @@ def from_mapping(data: Mapping) -> Profile:
     pairs = list(levels.items())
     pairs += [(k, v) for k, v in data.items()
               if k not in ("preset", "levels", "unproven", "unpaired", "nohold", "conc", "comment",
-                           "pause", "aifilter")]
+                           "pause", "pace", "aifilter")]
     unproven = data.get("unproven") or []
     if isinstance(unproven, str):
         unproven = [unproven]
     return build(data.get("preset"), pairs, unproven, bool(data.get("unpaired")),
                  nohold=bool(data.get("nohold")), pause=data.get("pause") or "auto",
-                 conc=bool(data.get("conc")), aifilter=_filter_words(data))
+                 conc=bool(data.get("conc")), aifilter=_filter_words(data),
+                 pace=data.get("pace") or "auto")
 
 
 def _words(value) -> list[str]:
@@ -737,7 +745,7 @@ def resolve(control: str | None = None, control_file: str | Path | None = None,
         profile = build(preset, pairs, base.unproven if base else (),
                         base.unpaired if base else False, nohold=base.nohold if base else False,
                         pause=base.pause if base else "auto", conc=base.conc if base else False,
-                        aifilter=_carried_filter(base, pairs))
+                        aifilter=_carried_filter(base, pairs), pace=base.pace if base else "auto")
     elif base is not None:
         profile = base
     elif decide or command_route or environ.get(decisions.ENV):
@@ -789,7 +797,7 @@ def resolve(control: str | None = None, control_file: str | Path | None = None,
     named = profile.aifilter != default_filter(profile.preset, profile.levels)
     aifilter = profile.aifilter if named else default_filter(profile.preset, levels)
     return Profile(levels, profile.preset, frozenset(unproven), unpaired, tuple(unknown), nohold,
-                   profile.pause, conc, frozenset(aifilter))
+                   profile.pause, conc, frozenset(aifilter), profile.pace)
 
 
 def _carried_filter(base: Profile | None, pairs) -> list[str]:
@@ -810,6 +818,7 @@ def save(run_dir: Path, profile: Profile) -> Path:
                                 "unproven": sorted(profile.unproven),
                                 "unpaired": profile.unpaired, "nohold": profile.nohold,
                                 "conc": profile.conc, "pause": profile.pause,
+                                "pace": profile.pace,
                                 # #1466: an empty list reads back as off, not as the preset's own
                                 "aifilter": sorted(profile.aifilter)}, indent=1),
                     encoding="utf-8")
@@ -824,7 +833,8 @@ def describe(profile: Profile) -> list[str]:
     out += [f"  {n.ljust(width)}  {lv.ljust(7)}  {does}" for n, lv, does in profile.table()]
     out += [f"  --command-route: {w} has no command route; it stays on the mod route"
             for w in profile.unknown_routes]
-    from . import pausing
+    from . import pacer, pausing
 
     out += ["  " + line for line in pausing.describe(profile.pause, profile.levels["timing"])]
+    out.append("  " + pacer.describe(profile.pace))
     return out

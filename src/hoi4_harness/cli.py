@@ -1473,6 +1473,8 @@ def _baked_chat(args, tag, person, player, llm_tags, plan, channel, mod_dir, run
         responder.desk_routes = desk.routes     # a rig's order file goes the desk's way (#1222)
     clock.mark("decision desk")
     responder.start_perception()
+    responder.pacer = _pacer_setup(args, tag, person, responder, getattr(held, "game", None),
+                                   run_dir, user, game_log, say)
     # #361: the chat turn on its own thread, so a reply never waits for a long tick.
     responder.start_chat()
     clock.mark("chat thread")
@@ -1732,6 +1734,21 @@ def _pause_args(parser) -> None:
                              "pause= in --control / HOI4_CONTROL")
     parser.add_argument("--clock-hold", dest="clock_hold", choices=pausing.CHOICES, default=None,
                         help="the older name of --pause")
+    _pace_arg(parser)
+
+
+def _pace_arg(parser) -> None:
+    """``--pace`` (#1567, pacer.py)."""
+    from . import pacer
+
+    parser.add_argument("--pace", dest="pace", choices=pacer.MODES, default=None,
+                        help="auto (the default): with nobody playing a country, the harness lowers "
+                             "the game speed while an LLM country is behind (its picture of the "
+                             "world too old, a planning turn waiting too long) and raises it again "
+                             "once all keep up; never to a speed under "
+                             f"{pacer.FLOOR:g} game days an hour on this PC, and never with a person "
+                             "in the game. off: it never changes the speed by itself. Also pace= in "
+                             "--control / HOI4_CONTROL (docs/control-levels.md)")
 
 
 def _fresh_save_args(parser) -> None:
@@ -1861,6 +1878,31 @@ def _clock_setup(args, tag: str, person: str | None, run_dir: Path, user: Path |
         peek=peek,
         desk=lambda mark=None: game_clock.ClockHold(game, f"{name}-desk", folder, mode=mode, log=say,
                                                     mark=mark))
+
+
+def _pacer_setup(args, tag: str, person: str | None, responder, game, run_dir: Path,
+                 user: Path | None, game_log, say):
+    """The responder's part in the pace of an unattended game (#1567, pacer.py), started; None when
+    the setting is off, a person plays, or the harness does not own the clock."""
+    from . import clock as game_clock
+    from . import pacer
+
+    try:
+        setting = pacer.setting(args, getattr(args, "_profile", None))
+    except ValueError as exc:
+        say(f"pace: {exc}; the speed is left alone")
+        return None
+    if setting == pacer.OFF or person or game is None or game.owner != game_clock.HARNESS:
+        say("pace: the harness never changes the game speed by itself ("
+            + ("pace=off" if setting == pacer.OFF else "a person is in the game" if person
+               else "the clock is not the harness's") + ")")
+        return None
+    _clock, folder, link = _clock_parts(args, tag, person, run_dir, user, say)
+    say(pacer.describe(setting))
+    # its own clock, with a short wait: a tick without an answer is left out, never waited for
+    mine = game_clock.Clock(link.channel, game.owner, game=lambda: link.pid, timeout=1.5)
+    return pacer.Pacer(mine, folder, tag, pacer.Seat(responder), lambda: pacer.log_hour(game_log),
+                       log=say, mark=responder.mark).start()
 
 
 def _clock_parts(args, tag: str, person: str | None, run_dir: Path, user: Path | None, say):
@@ -2541,6 +2583,9 @@ def cmd_play_ai(args: argparse.Namespace) -> int:
     except ValueError as exc:
         print(f"Cannot start: {exc}", file=sys.stderr)
         return 1
+    from . import pacer
+
+    pace_setting = pacer.setting(args, profile)
     hold = pausing.hold_mode(pause_setting, bool(me))
     allow = pausing.tool(pause_setting, bool(me), profile.levels.get("timing"))
     llm_clock = {pausing.TOOL_NONE: "the LLM countries have no clock tool",
@@ -2557,6 +2602,8 @@ def cmd_play_ai(args: argparse.Namespace) -> int:
     elif owner == game_clock.HARNESS and dll_on:
         print(f"The game clock is the harness's (pause={pause_setting}): the harness never pauses "
               f"the game, and {llm_clock}.")
+    if owner == game_clock.HARNESS and dll_on:
+        print(pacer.describe(pace_setting))
     elif dll_on:
         print("The game clock is yours: the harness does not pause the game or change its speed.")
     elif owner == game_clock.HARNESS:
@@ -2587,7 +2634,7 @@ def cmd_play_ai(args: argparse.Namespace) -> int:
                                    # plans; a path or none is passed as it is
                                    command_dll=(command_dll if command_dll.asked == "build"
                                                 else command_dll.result()),
-                                   clock_hold=hold, pause=pause_setting,
+                                   clock_hold=hold, pause=pause_setting, pace=pace_setting,
                                    command_route=",".join(profile.route_words()) or None,
                                    control=profile.text(),
                                    continue_save=getattr(args, "continue_save", None),
@@ -2618,10 +2665,12 @@ def cmd_control(args: argparse.Namespace) -> int:
     import dataclasses
 
     from . import control_profile as CP
-    from . import paths, pausing
+    from . import pacer, paths, pausing
 
     try:
         profile = _control_profile(args)
+        if getattr(args, "pace", None):
+            profile = dataclasses.replace(profile, pace=pacer.word(args.pace))
         if getattr(args, "pause", None):
             profile = dataclasses.replace(profile, pause=pausing.word(args.pause))
     except (CP.ControlError, ValueError) as exc:
@@ -2632,7 +2681,7 @@ def cmd_control(args: argparse.Namespace) -> int:
         print(json.dumps({"preset": profile.preset, "levels": dict(profile.levels),
                           "unproven": sorted(profile.unproven), "unpaired": profile.unpaired,
                           "route_words": profile.route_words(), "decide": profile.decide(),
-                          "pause": profile.pause,
+                          "pause": profile.pause, "pace": profile.pace,
                           "pausing": {who: {"harness_hold": pausing.hold_mode(profile.pause, person),
                                             "llm_clock": pausing.tool(profile.pause, person, timing)}
                                       for who, person in (("no_person", False), ("person", True))}},
@@ -2665,7 +2714,13 @@ def cmd_clock(args: argparse.Namespace) -> int:
         elif args.what == "speed":
             if args.speed is None:
                 raise game_clock.ClockRefused("speed needs a number, 1 to 5")
-            clock.set_speed(args.speed)
+            from .pacer import asked
+
+            folder = Path(args.run) / "clock"
+            folder.mkdir(parents=True, exist_ok=True)
+            with game_clock._DirLock(folder / "lock"):
+                clock.set_speed(args.speed)
+                asked(folder, args.speed, command=True)     # the pacer's top speed (#1567)
             print(f"speed {args.speed}")
         elif args.what == "save":
             clock.save()
@@ -4671,6 +4726,9 @@ def build_parser() -> argparse.ArgumentParser:
                                 "(default: found); only read")
     control_p.add_argument("--pause", dest="pause", default=None, metavar="MODE",
                            help="who may pause the game: auto, off, urgent, own, all, slow (#854)")
+    control_p.add_argument("--pace", dest="pace", default=None, metavar="MODE",
+                           help="whether the harness slows a game its LLM countries cannot follow: "
+                                "auto, off (#1567)")
     control_p.add_argument("--json", action="store_true", help="the profile as JSON")
     control_p.set_defaults(func=cmd_control)
 

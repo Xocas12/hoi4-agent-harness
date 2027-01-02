@@ -27,7 +27,8 @@ from test_baked_chat import AlwaysLive, World
 
 INTERCEPT = {"name": "wing_order", "arguments": {"action": "mission", "wing": 28,
                                                  "mission": "interception"}}
-UNDONE = ("The game's air AI changed it back: wing(s) [28] on interception. It was posted again "
+UNDONE = ("The game's air AI changed it back: wing(s) [28] on interception (the save shows mission "
+          "air superiority over region 7 at base 4). It was posted again "
           "(undo 1 of 3) and stands, so giving it again yourself changes nothing")
 
 
@@ -278,8 +279,9 @@ def test_1459_the_llm_is_told_in_plain_words_when_the_ai_undoes_an_order():
 def test_1459_an_order_that_could_not_be_given_again_says_so_and_what_to_do():
     r, game, _t = ordered([save(mission=1)])
     game.refuse = "the wing is in combat"
-    assert r.keep() == ["The game's air AI changed it back: wing(s) [28] on interception. It "
-                        "could not be posted again (undo 1 of 3): the wing is in combat. Give the "
+    assert r.keep() == ["The game's air AI changed it back: wing(s) [28] on interception (the "
+                        "save shows mission air superiority over region 7 at base 4). It could "
+                        "not be posted again (undo 1 of 3): the wing is in combat. Give the "
                         "order again if you still want it"]
 
 

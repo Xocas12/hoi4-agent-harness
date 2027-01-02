@@ -6001,6 +6001,8 @@ class Responder:
 
     #: multi_llm.CommandGate of this process, when several LLM countries share the game.
     command_gate = None
+    #: pacer.Pacer (#1567): this country's part in the pace of an unattended game.
+    pacer = None
 
     def close(self) -> None:
         self._stopping.set()
@@ -6010,7 +6012,9 @@ class Responder:
         committer = getattr(self, "_committer", None)
         if committer is not None and not committer.close():
             self._log(f"responder {self.tag}: the plan files were still being written at close")
-        for clock_part in (self.clock_peek, self.clock_hold, self.urgent_hold, self.clock_tool):
+        # the pacer last: the holds put back their speed first
+        for clock_part in (self.clock_peek, self.clock_hold, self.urgent_hold, self.clock_tool,
+                           self.pacer):
             try:
                 if clock_part is not None:
                     clock_part.close()       # a game this process paused is not left paused

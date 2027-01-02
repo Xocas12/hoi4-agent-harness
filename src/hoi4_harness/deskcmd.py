@@ -1588,21 +1588,52 @@ class RaidRoute(_Route):
         said[lane] = why
         return why
 
-    def _saved(self) -> tuple[list, str]:
+    def _skipped(self, newest, date: str | None) -> str:
+        """#1566: why the newest file of the folder is not read as this game's newest save, for
+        the log once per file ('' after the first time)."""
+        from . import world
+
+        told = self.__dict__.setdefault("_skips_told", set())
+        key = str(newest)
+        if key in told:
+            return ""
+        told.add(key)
+        day = world.save_day(newest)
+        campaign = world.CAMPAIGN
+        try:
+            mtime = newest.stat().st_mtime
+        except OSError:
+            mtime = None
+        if campaign is not None and (mtime is None or mtime < campaign.started):
+            why = "it was written before this session and is not the save this game was loaded from"
+        elif date and day:
+            why = f"it is of {day} and the game is at {date}"
+        else:
+            why = "it does not fit this game"
+        return f"incoming raids: the save {newest.name} is not read: {why}"
+
+    def _saved(self, date: str | None = None) -> tuple[list, str]:
         """#1502 W1: the raids on us from the newest save on disk, once per save, compared with
-        the last one read here (projects_raids.feed_save), not with the tree's builds."""
-        from . import fresh_save, heavy, projects_raids
+        the last one read here (projects_raids.feed_save), not with the tree's builds. #1566:
+        the newest save of this session and this game (world.newest_save: the game's date, the
+        session, the save it was loaded from), never a leftover of another game."""
+        from . import fresh_save, heavy, projects_raids, world
         from .adapters import savegame as sg
 
-        path = fresh_save.newest_save(self.autosave.parent)
+        folder = self.autosave.parent
+        path = world.newest_save(folder, date)
+        newest = fresh_save.newest_save(folder)
+        skip = ""
+        if newest is not None and newest != path and not newest.stem.endswith("_temp"):
+            skip = self._skipped(newest, date)
         if path is None or path.stem.endswith("_temp"):
-            return [], ""
+            return [], skip
         try:
             mark = (str(path), path.stat().st_mtime_ns)
         except OSError:
-            return [], ""
+            return [], skip
         if mark == getattr(self, "_fed_mark", None):
-            return [], ""
+            return [], skip
         from .prodcmd import whole
 
         # #1553: a heavy job like the others, and the text every reader of this save shares
@@ -1618,21 +1649,22 @@ class RaidRoute(_Route):
                     f"incoming raids: the save {path.name} is not a whole text save", "save")
             self._fed_mark = mark
             out = projects_raids.feed_save(text, self.tag, self.index)
-            return out, (f"incoming raids from the save {path.name} "
-                         f"({projects_raids.save_date(text)}): {len(out)} new")
+            read = (f"incoming raids from the save {path.name} "
+                    f"({projects_raids.save_date(text)}): {len(out)} new")
+            return out, "; ".join(n for n in (skip, read) if n)
 
     def read_saves(self, date: str | None = None) -> tuple[list, str]:
-        """#1502: the save half of :meth:`warn`: the newest save on disk, once (``date`` unused:
-        the save has its own). Never raises."""
+        """#1502: the save half of :meth:`warn`: the newest save of this game on disk, once
+        (``date``, the game's date, picks it: #1566). Never raises."""
         try:
-            return self._saved()
+            return self._saved(date)
         except Exception as exc:  # noqa: BLE001 - a bad save must never stop the reads
             return [], self._why_not(f"incoming raids: the save read failed: "
                                      f"{type(exc).__name__}: {exc}", "save")
 
     def warn(self, date: str | None) -> tuple[list, str]:
         """#1502: both reads, the save's then the game's (:meth:`read_saves`, :meth:`sweep`)."""
-        got, note = self.read_saves()
+        got, note = self.read_saves(date)
         more, more_note = self.sweep(date)
         return got + more, "; ".join(n for n in (note, more_note) if n)
 
@@ -1651,8 +1683,12 @@ class RaidRoute(_Route):
         if not day:
             why = self._why_not("incoming raids not read from the game: no game date yet")
             return out, "; ".join(notes + ([why] if why else []))
-        if day == getattr(self, "_warned_day", None):
+        again = day == getattr(self, "_warned_day", None)
+        if again and not getattr(self, "_launched_on_us", None):
             return out, "; ".join(notes)
+        # #1569: while a raid on us is under way the game is read at every beat, not once a day:
+        # a person sees the raid's end the moment it comes, and the daily read told SOV of 491
+        # and 498 a day late in U1459T (each ended after that day's read)
         try:
             recipe = cmdchannel.raid_sweep(0, self.WARN_WINDOW, self._index(self.tag),
                                            layouts=self.layouts, allow_static=self.unproven)
@@ -1693,6 +1729,8 @@ class RaidRoute(_Route):
             out.append(projects_raids.incoming_alert(
                 self.tag, str(r["raid"]), tags.get(r["by"], "an enemy"), r["type"], where,
                 r["phase"], day))
+        if again and len(out) == saved:
+            return out, "; ".join(notes)        # a read again within the day: logged when news
         cost = getattr(ack, "line", "").split("|us=")[-1].split("|")[0]
         answer = ",".join(f"{r['raid']}:{r['phase']}" for r in found) or "none"
         notes.append(f"incoming raids read for {day}: {len(found)} detected on us, "
@@ -1833,6 +1871,9 @@ class AirNavyRoute(_Filter, _Route):
         self._fleet_of: dict[int, int] = {}
         #: #1459: what the standing pass has to tell the LLM (the responder takes it)
         self.news: list[str] = []
+        #: U1459T: the undos with no explanation already logged, and the ends last logged
+        self._unexplained_told = 0
+        self._ends_said: dict | None = None
         #: #1455: per thread (an order and the standing pass run side by side), what the read
         #: under way asks the save guard for, and what it was given
         self._ask = threading.local()
@@ -2064,8 +2105,8 @@ class AirNavyRoute(_Filter, _Route):
                     plan = (anc.plan_wing(args, seen, self.index, text, self.tag) if domain == "air"
                             else anc.plan_fleet(args, seen, self.index))
                 except anc.Refused as exc:
-                    if age is None or again:
-                        raise
+                    if age is None or again or isinstance(exc, anc.Fixed):
+                        raise                       # #1568: a newer save cannot change a Fixed
                     # refused by what a save another request asked for shows, which may be out
                     # of date: the order is not dropped for that. Once more, by a save of now
                     again, need = f"{of} did not allow it: {exc}", save_guard.now()
@@ -2134,9 +2175,10 @@ class AirNavyRoute(_Filter, _Route):
                 steered += f"; the agreeing steering failed ({type(exc).__name__})"
         # #1503: a deploy is followed to its new wing only where that wing can be held
         followed = "air" in self.filtered or not (plan.check and plan.check[0] == "deploy")
+        cleared = ""
         if followed:
             # the claim and its moment: a save asked for before now does not show the order
-            self.book.claim(plan, world.hour, world, mark=save_guard.now())
+            cleared = self.book.claim(plan, world.hour, world, mark=save_guard.now()) or ""
             self._hold_next(plan, world)
         if not anc.carried(plan) or "could not be set again" in steered:
             # #1557: the next order reads what this one changed, and no claim carries it
@@ -2145,6 +2187,8 @@ class AirNavyRoute(_Filter, _Route):
                  else "the next save is not read for this one")
         if plan.warn and "out of reach" not in after:
             after += f"; {plan.warn}"
+        if cleared:
+            after += f"; {cleared}"                 # U1459T: a human sees the move clear them
         placed = (f", placed by a save asked for just now (before that, {again})" if again
                   else f", placed by {of}" if age is not None else "")
         self._log(f"airnavy {self.tag}: {name} {plan.what} posted{placed}{steered}; {after}")
@@ -2463,7 +2507,16 @@ class AirNavyRoute(_Filter, _Route):
                 else:
                     why = getattr(ack, "refused", None) or ("the game's own check refused it"
                                                             + cmdchannel.said(ack))
-                line = (f"{by[0].upper()}{by[1:]} changed it back: {claim.what}. " + (
+                shown = f" (the save shows {claim.now})" if claim.now else ""
+                if claim.again_why:             # #1568: not an undo (a wing that has arrived)
+                    line = (f"{claim.again_why}: {claim.what} " + (
+                        "was posted again, as the move cleared it" if ok else
+                        f"could not be posted again: {why}. Give the order again if you still "
+                        "want it") + follow)
+                    out.append(line)
+                    self.news.append(line)
+                    continue
+                line = (f"{by[0].upper()}{by[1:]} changed it back: {claim.what}{shown}. " + (
                     f"It was posted again{count} and stands, so giving it again yourself "
                     "changes nothing" if ok else
                     f"It could not be posted again{count}: {why}. Give the order again if you "
@@ -2472,7 +2525,25 @@ class AirNavyRoute(_Filter, _Route):
                 self.news.append(line)
             with self.book.lock:
                 told = [n[0].upper() + n[1:] for n in self.book.notes[noted:]
-                        if n.startswith(("your order does not hold", "your deploy"))]
+                        if n.startswith(("your order does not hold", "your deploy", "base lost",
+                                         "not taken"))]
+                ends = dict(self.book.ends)
+                fresh = self.book.unexplained[self._unexplained_told:]
+                self._unexplained_told = len(self.book.unexplained)
+            # U1459T: each end counted apart, and every undo the AI made with no explanation
+            # kept whole (wing, what was ordered, what the save shows), so none is hidden
+            for u in fresh:
+                self._log(f"airnavy {self.tag}: undone by the AI with no explanation: "
+                          f"{u['kind'].replace('_', ' ')} {u['id']} {u['field']}: ordered "
+                          f"{u['ordered']}; the save (hour {u['hour']}) shows {u['save']}; "
+                          f"last seen in force at hour {u.get('seen_hour')} (the journal's posts "
+                          "and the DLL's filter drops between the two hours say what reached it)")
+            if ends != self._ends_said:
+                self._ends_said = ends
+                self._log(f"airnavy {self.tag}: standing order ends: base lost "
+                          f"{ends['base_lost']}, superseded {ends['superseded']}, not taken "
+                          f"{ends['not_taken']}, undone by the AI with no explanation "
+                          f"{ends['undone_by_ai']}")
             # an order dropped in this pass, or a deploy followed to its wing (#1503): the view's
             # news has it, the LLM is told as well
             self.news += told
