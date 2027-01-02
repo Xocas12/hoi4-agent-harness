@@ -1519,7 +1519,7 @@ def _save_turn(args, tag: str, sight, say, at_once: bool = False) -> None:
             # #1591: and the half of a save that is the same for all of them is parsed once
             from . import save_worker
 
-            save_worker.share(pid_files[0].parent)
+            save_worker.share(pid_files[0].parent, lambda line: say(f"{tag} {line}"))
         from .adapters import savegame
 
         savegame.keep_several(lambda line: say(f"{tag} {line}"))    # #1592: it has the memory too

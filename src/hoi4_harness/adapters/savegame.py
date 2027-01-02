@@ -311,19 +311,49 @@ def text_of(key: tuple, data: bytes) -> str:
     return _decoded(key, data)
 
 
+#: One as_written decode at a time: who asks for the same bytes meanwhile takes that text.
+_WRITTEN_LOCK = threading.Lock()
+
+
 def as_written(data: bytes) -> str:
     """A save's bytes as text with the line ends the game wrote (read_text makes them LF): what
-    the views and the detectors read (world_public.WorldWatch.save_text)."""
-    # A few megabytes at a time (#957): the same text as one decode of the whole save, with the
-    # interpreter lock let go between the pieces.
-    try:
-        text = "".join(piece.decode("utf-8") for piece in saveindex.pieces(data))
+    the views and the detectors read (world_public.WorldWatch.save_text, written_text)."""
+    text = _written(data)
+    if text is not None:
+        return text
+    return "".join(piece.decode("utf-8", errors="replace") for piece in saveindex.pieces(data))
+
+
+def _written(data: bytes) -> str | None:
+    """as_written of bytes that are UTF-8 throughout, else None. One text for the same bytes
+    while their index is held: the watch and the world tree both ask for it (#1591)."""
+    with _WRITTEN_LOCK:
+        text = saveindex.written_from(data)
+        if text is not None:
+            return text
+        # A few megabytes at a time (#957): the same text as one decode of the whole save, with
+        # the interpreter lock let go between the pieces.
+        try:
+            text = "".join(piece.decode("utf-8") for piece in saveindex.pieces(data))
+        except UnicodeDecodeError:
+            return None
         # #637: the views and pages that scan this text look blocks and lines up in the index of
         # the bytes it came from (one character per UTF-8 sequence, CRLF kept)
         saveindex.adopt(text, data, crlf=False, multibyte=True)
         return text
-    except UnicodeDecodeError:
-        return "".join(piece.decode("utf-8", errors="replace") for piece in saveindex.pieces(data))
+
+
+def written_text(path: Path) -> tuple[tuple, str]:
+    """``((mtime_ns, size), text)`` of the save file as it is now, with the line ends the game
+    wrote: the same text the watch hands out for those bytes. A save that is not UTF-8
+    throughout, or not a text save, is read_text's. SaveCutShort as save_bytes."""
+    path = Path(path)
+    key, data = _file_bytes(path)
+    why = cut_short(data)
+    if why:
+        raise SaveCutShort(path.name, why)
+    text = _written(data) if data[:2] != b"PK" else None
+    return (key[1], len(data)), text if text is not None else _decoded(key, data)
 
 
 def unix_text(text: str) -> str:

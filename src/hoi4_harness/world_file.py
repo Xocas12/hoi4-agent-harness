@@ -2549,7 +2549,14 @@ class WorldFile:
             from .adapters import savegame as sg
 
             try:
-                text = sg.read_text(Path(path))
+                # #1591: with the line ends the game wrote, as the watch decodes it. read_text's
+                # LF text is another text: what the save worker read for the detectors, and what
+                # they kept themselves, never fitted a save a catch-up read had brought in.
+                read, text = sg.written_text(Path(path))
+                if read == (stat.st_mtime_ns, stat.st_size):    # the very version ``key`` names
+                    from . import readings
+
+                    readings.text_is(key, text)
             except sg.SaveCutShort:
                 # #891: the file was cut short after the picture was read from it. The pages go
                 # on with the text of the save the picture came from, not with '' or a part.

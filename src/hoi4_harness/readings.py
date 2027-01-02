@@ -152,41 +152,47 @@ def let_go() -> None:
     dlc_page._PER_SAVE.update(key=None, v={})
 
 
-#: The newest save whose text was decoded here, and the newest the save worker sent readings
-#: of, each with the watch's mark of it: whichever comes second brings the two together.
-_TEXT_IS: tuple | None = None                    # (mark of the save, (length, hash), id)
-_SENT: tuple | None = None                       # (mark of the save, of_text's answer)
+#: The newest saves whose text was decoded here, and the newest the save worker sent readings
+#: of, each by the watch's mark of it: whichever comes second brings the two together. Two of
+#: each: a catch-up read is a save ahead of the watch, and the two come in any order.
+_NEWEST = 2
+_TEXT_IS: dict[tuple, tuple] = {}                # mark of the save -> ((length, hash), id)
+_SENT: dict[tuple, dict] = {}                    # mark of the save -> of_text's answer
 
 
 def text_is(save: tuple, text: str) -> None:
     """The detectors' text of the save the watch marks ``save``. They read it with the line ends
     the game wrote, so the worker's readings are of that form too (save_worker._op_readings)."""
-    global _TEXT_IS
     if not text or not on():
         return
-    named = (save, mark(text), id(text))
+    at = mark(text)
     with _LOCK:
-        _TEXT_IS = named
-        sent = _SENT
-    if sent is not None and sent[0] == save:
-        _take(named, sent[1])
+        _put(_TEXT_IS, save, (at, id(text)))
+        found = _SENT.get(save)
+    if found is not None:
+        _take(at, id(text), found)
 
 
 def take(save: tuple, found: dict) -> None:
     """Keep ``found`` (of_text, made in another process) for the save marked ``save`` as if it
     were read here."""
-    global _SENT
     with _LOCK:
-        _SENT = (save, found)
-        named = _TEXT_IS
-    if named is not None and named[0] == save:
-        _take(named, found)
+        _put(_SENT, save, found)
+        named = _TEXT_IS.get(save)
+    if named is not None:
+        _take(*named, found)
 
 
-def _take(named: tuple, found: dict) -> None:
+def _put(newest: dict, save: tuple, what) -> None:
+    newest.pop(save, None)
+    newest[save] = what
+    while len(newest) > _NEWEST:
+        newest.pop(next(iter(newest)))
+
+
+def _take(at: tuple, ident: int, found: dict) -> None:
     if not on():
         return
-    _save, at, ident = named
     with _LOCK:
         of = _KEPT.get(at)
         if of is None:
@@ -205,10 +211,10 @@ def texts_kept() -> int:
 
 def forget() -> None:
     """Let every reading go (a test starts from nothing)."""
-    global _TEXT_IS, _SENT
     with _LOCK:
         _KEPT.clear()
-        _TEXT_IS = _SENT = None
+        _TEXT_IS.clear()
+        _SENT.clear()
 
 
 @hooks.by_text
